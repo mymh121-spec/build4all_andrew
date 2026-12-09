@@ -1,0 +1,29 @@
+<mujoco model="simple_arm">
+  <compiler angle="radian"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast"/>
+  <worldbody>
+    <light pos="0 0 3"/>
+    <geom name="floor" type="plane" size="2 2 0.1" rgba="0.8 0.8 0.8 1"/>
+    <body name="base" pos="0 0 0.05">
+      <geom type="cylinder" size="0.08 0.05" rgba="0.3 0.3 0.3 1"/>
+      <body name="link1" pos="0 0 0.05">
+        <joint name="shoulder" type="hinge" axis="0 1 0" range="-1.8 1.8" damping="0.5"/>
+        <geom type="capsule" fromto="0 0 0 0 0 0.3" size="0.03" rgba="0.2 0.5 0.9 1"/>
+        <body name="link2" pos="0 0 0.3">
+          <joint name="elbow" type="hinge" axis="0 1 0" range="-2.2 2.2" damping="0.3"/>
+          <geom type="capsule" fromto="0 0 0 0 0 0.25" size="0.025" rgba="0.9 0.5 0.2 1"/>
+          <site name="tip" pos="0 0 0.25" size="0.02"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="shoulder_act" joint="shoulder" kp="100" kv="6"/>
+    <position name="elbow_act" joint="elbow" kp="60" kv="3"/>
+  </actuator>
+  <sensor>
+    <jointpos name="shoulder_pos" joint="shoulder"/>
+    <jointpos name="elbow_pos" joint="elbow"/>
+    <framepos name="tip_pos" objtype="site" objname="tip"/>
+  </sensor>
+</mujoco>
