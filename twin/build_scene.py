@@ -121,8 +121,84 @@ def _objects():
     """
 
 
+# ---------------------------------------------------------------------------
+# 5지 손 (직접 모델링). 손목 링크 좌표계: 손가락은 +x로 뻗고, 손바닥 쪽으로 굽는다.
+#   왼손은 -y, 오른손은 +y 방향으로 굽는다 (sg = -1 / +1).
+#   검지/중지/약지는 각각 근위 관절 1개를 구동하고 원위 관절은 커플링(0.8배).
+#   새끼손가락은 독립 구동: 항상 '아래에서 받치는' 갈고리 역할 (HOOK 자세).
+# ---------------------------------------------------------------------------
+FINGERS = {  # 이름: 손바닥 폭 방향(z) 위치
+    "index": 0.033, "middle": 0.011, "ring": -0.011, "pinky": -0.033,
+}
+PROX, DIST = 0.045, 0.035   # 손가락 마디 길이 [m]
+HOOK = 1.3                  # 새끼손가락 지지 자세(굽힘각, rad)
+
+
+def _rng(sign, mx):
+    a, b = sign * mx, 0.0
+    return f"{min(a, b):.3f} {max(a, b):.3f}"
+
+
+def hand_xml(sg):
+    """sg: 굽힘 방향의 y 부호 (왼손 -1, 오른손 +1)."""
+    body, act, eq = [], [], []
+    for name, z in FINGERS.items():
+        body.append(f"""
+    <body name="{name}_p" pos="0.119 0.005 {z}">
+      <joint name="{name}_j1" axis="0 0 1" range="{_rng(sg, 1.6)}"/>
+      <geom type="capsule" fromto="0 0 0 {PROX} 0 0" size="0.0095" mass="0.015" rgba="0.85 0.85 0.88 1"/>
+      <body name="{name}_d" pos="{PROX} 0 0">
+        <joint name="{name}_j2" axis="0 0 1" range="{_rng(sg, 1.4)}"/>
+        <geom type="capsule" fromto="0 0 0 {DIST} 0 0" size="0.0092" mass="0.01" rgba="0.3 0.3 0.35 1"/>
+        <site name="{name}_tip" pos="{DIST + 0.008} 0 0" size="0.004"/>
+      </body>
+    </body>""")
+        act.append(f'<position name="{name}" joint="{name}_j1" kp="3" kv="0.08" '
+                   f'ctrlrange="{_rng(sg, 1.6)}" forcerange="-3 3"/>')
+        eq.append(f'<joint joint1="{name}_j2" joint2="{name}_j1" polycoef="0 0.8 0 0 0"/>')
+    # 엄지: 손바닥 검지쪽(+z) 가장자리에서 시작, y-z 평면에서 손바닥 쪽으로 감긴다.
+    osign = -sg
+    body.append(f"""
+    <body name="thumb_p" pos="0.08 0 0.046">
+      <joint name="thumb_j1" axis="1 0 0" range="{_rng(osign, 1.4)}"/>
+      <geom type="capsule" fromto="0 0 0 0.02 0 0.04" size="0.0105" mass="0.02" rgba="0.85 0.85 0.88 1"/>
+      <body name="thumb_d" pos="0.02 0 0.04">
+        <joint name="thumb_j2" axis="1 0 0" range="{_rng(osign, 1.2)}"/>
+        <geom type="capsule" fromto="0 0 0 0.012 0 0.03" size="0.0098" mass="0.012" rgba="0.3 0.3 0.35 1"/>
+        <site name="thumb_tip" pos="0.015 0 0.036" size="0.004"/>
+      </body>
+    </body>""")
+    act.append(f'<position name="thumb" joint="thumb_j1" kp="3" kv="0.08" '
+               f'ctrlrange="{_rng(osign, 1.4)}" forcerange="-3 3"/>')
+    eq.append('<joint joint1="thumb_j2" joint2="thumb_j1" polycoef="0 0.8 0 0 0"/>')
+    return f"""
+<mujoco>
+  <compiler angle="radian"/>
+  <default>
+    <joint damping="0.02" armature="0.0005"/>
+    <geom friction="1.6 0.02 0.002" condim="4"/>
+  </default>
+  <worldbody>{''.join(body)}
+  </worldbody>
+  <actuator>{''.join(act)}</actuator>
+  <equality>{''.join(eq)}</equality>
+</mujoco>"""
+
+
+def add_hands(spec):
+    """G1의 Dex3 3지 손을 지우고 직접 만든 5지 손을 손목에 붙인다."""
+    for side, sg in (("left", -1), ("right", 1)):
+        for a in list(spec.actuators):
+            if f"{side}_hand" in a.name:
+                spec.delete(a)
+        for b in ("thumb_0", "middle_0", "index_0"):
+            spec.delete(spec.body(f"{side}_hand_{b}_link"))
+        site = spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_hand_mount", pos=[0, 0, 0])
+        spec.attach(mujoco.MjSpec.from_string(hand_xml(sg)), site=site, prefix=f"{side[0]}h_")
+
+
 def load_upper_body():
-    """G1에서 다리·자유관절·키프레임을 제거하고 상체만 남긴다."""
+    """G1에서 다리·자유관절·키프레임을 제거하고 상체만 남긴다. 손은 5지 손으로 교체."""
     spec = mujoco.MjSpec.from_file(str(G1_XML))
     for a in list(spec.actuators):
         if any(k in a.name for k in ("hip", "knee", "ankle")):
@@ -135,6 +211,7 @@ def load_upper_body():
         spec.delete(j)
     for leg in ("left_hip_pitch_link", "right_hip_pitch_link"):
         spec.delete(spec.body(leg))
+    add_hands(spec)
     return spec
 
 
