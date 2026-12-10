@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import mujoco
+from simulation import check_state, duration, step_budget
 
 MODEL = Path(__file__).with_name("arm.xml")
 
@@ -33,28 +34,33 @@ def command(t):
 def step(model, data):
     data.ctrl[:] = command(data.time)
     mujoco.mj_step(model, data)
+    check_state(data)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viewer", action="store_true")
-    ap.add_argument("--seconds", type=float, default=5.0)
+    ap.add_argument("--seconds", type=duration, help="시뮬레이션 시간(초). 기본값은 헤드리스 5초, 뷰어는 창을 닫을 때까지")
     args = ap.parse_args()
 
-    model = mujoco.MjModel.from_xml_path(str(MODEL))
+    model = mujoco.MjModel.from_xml_string(MODEL.read_text(encoding="utf-8"))
     data = mujoco.MjData(model)
 
     if args.viewer:
         from mujoco import viewer
+        remaining = step_budget(args.seconds, model.opt.timestep) if args.seconds is not None else None
         with viewer.launch_passive(model, data) as v:
-            while v.is_running():
+            while remaining != 0 and v.is_running():
                 step(model, data)
                 v.sync()
                 time.sleep(model.opt.timestep)
+                if remaining is not None:
+                    remaining -= 1
         return
 
     next_print = 0.0
-    while data.time < args.seconds:
+    seconds = args.seconds if args.seconds is not None else 5.0
+    while data.time < seconds:
         step(model, data)
         if data.time >= next_print:
             print(json.dumps(telemetry(model, data)))

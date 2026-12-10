@@ -1,0 +1,8 @@
+<mujoco model="parcel">
+  <worldbody>
+    <body name="parcel">
+      <freejoint/>
+      <geom type="box" size="0.20 0.15 0.10" mass="0.75" rgba="0.76 0.50 0.25 1"/>
+    </body>
+  </worldbody>
+</mujoco>

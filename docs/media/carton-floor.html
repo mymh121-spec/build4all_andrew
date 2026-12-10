@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>물류센터 순회 기록</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f2ed;color:#1b2926;font:15px/1.5 system-ui,"Malgun Gothic",sans-serif}main{max-width:1160px;margin:auto;padding:32px 26px}header,.bar,.heading,.controls,.line,.key{display:flex;align-items:center}.bar,.heading,header,.line{justify-content:space-between;gap:12px}h1,h2,p,dl,dd{margin:0}h1{font-size:clamp(25px,4vw,38px);letter-spacing:-.05em}h2{font-size:18px}.bar{margin:16px 0;color:#4c5d57}.badge{border-radius:4px;padding:4px 10px;background:#dcebe3;color:#20533c;font-weight:700}.warn{background:#ffe1c8;color:#833608}.layout{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(240px,1fr);gap:16px}.card{background:#fff;border:1px solid #cdd3cc;border-radius:8px;overflow:hidden}.heading{padding:14px 18px}.map{display:block;width:100%;height:auto;background:#172a29}.key{gap:14px;flex-wrap:wrap;padding:8px 18px;color:#45534d;font-size:13px}.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;background:#25b4a4}.orange{background:#e29d4a;border-radius:1px}dl{padding:0 18px 12px}.line{border-top:1px solid #e6e9e2;padding:7px 0}.line dd,output{font-variant-numeric:tabular-nums;font-weight:650}dt{color:#52635c}.player{margin-top:16px;padding:15px 18px}.controls{gap:10px;flex-wrap:wrap}button,select,.upload{background:#fff;border:1px solid #aebbb3;border-radius:5px;color:#203831;padding:7px 12px;font:inherit;cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible,.upload:focus-within{outline:3px solid #eb9d46;outline-offset:2px}#play{background:#195548;color:white;min-width:72px}.upload{position:relative;white-space:nowrap}.upload input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}#time{margin-left:auto}input[type=range]{width:100%;accent-color:#227362;margin:12px 0 3px}#plot{display:block;width:100%;height:72px}small,.hint{color:#52635c}.error{color:#9a361c}#error:empty{display:none}#error{margin:10px 0}.event{max-width:100%;min-width:0}canvas{display:block}.controls label{display:flex;align-items:center;gap:5px}
+@media(max-width:720px){main{padding:16px 12px}.layout{grid-template-columns:1fr}.controls{gap:6px}.event{width:100%}#time{margin-left:0}.bar{align-items:flex-start}.heading{padding:11px 14px}}
+</style>
+<main>
+<header><h1>물류센터 순회 기록</h1><label class="upload">JSONL 열기<input id="file" type="file" accept=".jsonl,.json,.txt" aria-label="순회 JSONL 파일 열기"></label></header>
+<p id="error" class="error" role="alert"></p>
+<div class="bar"><span id="source">내장 시뮬레이션 기록</span><span id="outcome" class="badge"></span></div>
+<div class="layout">
+ <section class="card"><div class="heading"><h2>주행 경로</h2><span id="completion"></span></div>
+ <canvas id="map" class="map" width="800" height="400" aria-label="통로 네 개, 로봇 이동 궤적과 화물 위치"></canvas>
+ <div class="key"><span><i class="swatch"></i> 로봇·이동 궤적</span><span><i class="swatch orange"></i> 화물</span><span id="position"></span></div></section>
+ <section class="card"><div class="heading"><h2 id="phase">주행 상태</h2></div><dl id="metrics"></dl></section>
+</div>
+<section class="player card"><div class="controls">
+ <button id="play" type="button">재생</button><label>속도 <select id="speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="10">10×</option></select></label>
+ <select id="events" class="event" aria-label="주요 동작으로 이동"></select><output id="time" for="seek"></output></div>
+ <input id="seek" type="range" min="0" step="1" value="0" aria-label="기록 시점">
+ <canvas id="plot" width="1024" height="90" aria-label="시뮬레이션 시간에 따른 리프트 목표와 실제 변위"></canvas>
+ <small>리프트 변위(cm) · 실선은 측정값, 점선은 목표값</small>
+</section>
+</main>
+<script type="application/json" id="data">{"aisles":[-2.7,-0.9,0.9,2.7],"length":10.0,"racks":[{"x":0.0,"y":-3.6,"hx":4.53,"hy":0.27,"height":2.5},{"x":0.0,"y":-1.8000000000000003,"hx":4.53,"hy":0.27,"height":2.5},{"x":0.0,"y":0.0,"hx":4.53,"hy":0.27,"height":2.5},{"x":0.0,"y":1.7999999999999998,"hx":4.53,"hy":0.27,"height":2.5},{"x":0.0,"y":3.5999999999999996,"hx":4.53,"hy":0.27,"height":2.5}],"rows":[{"t_s":0.01,"lane":1,"phase":"face_aisle","base_x_m":-5.280000779872697,"base_y_m":-2.6999999990935764,"base_speed_m_s":0.00019600081659624965,"lane_progress_m":0.0,"completed_lanes":0,"position_error_m":7.798732238426895e-07,"lift_target_m":0.0,"lift_m":-3.864508155763559e-05,"front_range_m":2.4000007783992587,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.25985908889945,"cargo_margin_m":null,"cargo_support_n":5.321527274037693,"cargo_x_m":-2.5,"cargo_y_m":-2.7,"result":"running"},{"t_s":0.5100000000000003,"lane":1,"phase":"face_aisle","base_x_m":-5.27939235853332,"base_y_m":-2.699998444967522,"base_speed_m_s":0.0035149205572138614,"lane_progress_m":0.0,"completed_lanes":0,"position_error_m":0.0006076434564408017,"lift_target_m":0.0,"lift_m":-0.0005946240507340119,"front_range_m":2.399413382734051,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818487847,"cargo_margin_m":null,"cargo_support_n":4.904999995039935,"cargo_x_m":-2.5000000000000004,"cargo_y_m":-2.7000000000000006,"result":"running"},{"t_s":0.6000000000000004,"lane":1,"phase":"face_aisle","base_x_m":-5.278944955008406,"base_y_m":-2.6999983922636344,"base_speed_m_s":0.004539090957134939,"lane_progress_m":0.0,"completed_lanes":0,"position_error_m":0.0010550462165729113,"lift_target_m":0.0,"lift_m":-0.0005952597465765295,"front_range_m":2.3989991426952,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818497272,"cargo_margin_m":null,"cargo_support_n":4.90499999832283,"cargo_x_m":-2.4999999999995928,"cargo_y_m":-2.6999999999995783,"result":"passed"},{"t_s":0.6100000000000004,"lane":1,"phase":"drive_to_lift","base_x_m":-5.2786811802400795,"base_y_m":-2.6999983897764572,"base_speed_m_s":0.035649804301983196,"lane_progress_m":0.0,"completed_lanes":0,"position_error_m":5.2786811802403255,"lift_target_m":0.0,"lift_m":-0.0005977212823312524,"front_range_m":2.3987153775258503,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818499911,"cargo_margin_m":null,"cargo_support_n":4.904999998708279,"cargo_x_m":-2.49999999999923,"cargo_y_m":-2.699999999999202,"result":"running"},{"t_s":1.1100000000000008,"lane":1,"phase":"drive_to_lift","base_x_m":-5.114159872906141,"base_y_m":-2.6999981658748813,"base_speed_m_s":0.5115230980003547,"lane_progress_m":0.0,"completed_lanes":0,"position_error_m":5.11415987290647,"lift_target_m":0.0,"lift_m":-0.000600020780688516,"front_range_m":2.2339747272090964,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818503977,"cargo_margin_m":null,"cargo_support_n":4.905000000000011,"cargo_x_m":-2.4999999999410005,"cargo_y_m":-2.699999999955689,"result":"running"},{"t_s":1.6100000000000012,"lane":1,"phase":"drive_to_lift","base_x_m":-4.809280722547229,"base_y_m":-2.699997197587527,"base_speed_m_s":0.5612009687130332,"lane_progress_m":0.19071927745277062,"completed_lanes":0,"position_error_m":4.809280722548046,"lift_target_m":0.0,"lift_m":-0.000594999717858822,"front_range_m":1.9293392993479508,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818506391,"cargo_margin_m":null,"cargo_support_n":4.904999999999993,"cargo_x_m":-2.4999999998701252,"cargo_y_m":-2.6999999999289344,"result":"running"},{"t_s":2.119999999999988,"lane":1,"phase":"drive_to_lift","base_x_m":-4.510116079598509,"base_y_m":-2.6999960090608033,"base_speed_m_s":0.5825857891425164,"lane_progress_m":0.48988392040149087,"completed_lanes":0,"position_error_m":4.510116079600275,"lift_target_m":0.0,"lift_m":-0.0005949414211183459,"front_range_m":1.630142448630612,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818508639,"cargo_margin_m":null,"cargo_support_n":4.904999999999998,"cargo_x_m":-2.4999999997936024,"cargo_y_m":-2.6999999999147013,"result":"running"},{"t_s":2.629999999999932,"lane":1,"phase":"drive_to_lift","base_x_m":-4.210386558943329,"base_y_m":-2.6999944678120653,"base_speed_m_s":0.587477976641585,"lane_progress_m":0.7896134410566713,"completed_lanes":0,"position_error_m":4.210386558946963,"lift_target_m":0.0,"lift_m":-0.0005952028926744399,"front_range_m":1.3304138461371657,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.25981588185071625,"cargo_margin_m":null,"cargo_support_n":4.905000000000008,"cargo_x_m":-2.4999999997162594,"cargo_y_m":-2.6999999999076785,"result":"running"},{"t_s":3.139999999999876,"lane":1,"phase":"drive_to_lift","base_x_m":-3.9106671387558296,"base_y_m":-2.6999926115661173,"base_speed_m_s":0.5877608834873929,"lane_progress_m":1.0893328612441704,"completed_lanes":0,"position_error_m":3.910667138762809,"lift_target_m":0.0,"lift_m":-0.0005953226996452135,"front_range_m":1.0306924062898069,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.25981588185100135,"cargo_margin_m":null,"cargo_support_n":4.904999999999982,"cargo_x_m":-2.499999999638333,"cargo_y_m":-2.6999999999042372,"result":"running"},{"t_s":3.6499999999998196,"lane":1,"phase":"drive_to_lift","base_x_m":-3.6110092682509802,"base_y_m":-2.6999904407876967,"base_speed_m_s":0.5875742086338102,"lane_progress_m":1.3889907317490198,"completed_lanes":0,"position_error_m":3.611009268263633,"lift_target_m":0.0,"lift_m":-0.0005953380678193082,"front_range_m":0.7310290935643685,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818508421,"cargo_margin_m":null,"cargo_support_n":4.905000000000055,"cargo_x_m":-2.499999999560911,"cargo_y_m":-2.699999999902562,"result":"running"},{"t_s":4.159999999999764,"lane":1,"phase":"drive_to_lift","base_x_m":-3.311363209272454,"base_y_m":-2.6999879532518825,"base_speed_m_s":0.5875399354209753,"lane_progress_m":1.688636790727546,"completed_lanes":0,"position_error_m":3.3113632092943672,"lift_target_m":0.0,"lift_m":-0.000595335893529376,"front_range_m":0.43137712927335004,"brake_trigger_m":null,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818508773,"cargo_margin_m":null,"cargo_support_n":4.904999999999975,"cargo_x_m":-2.499999999482854,"cargo_y_m":-2.699999999901742,"result":"running"},{"t_s":4.169999999999763,"lane":1,"phase":"obstacle_brake","base_x_m":-3.3057101086995933,"base_y_m":-2.6999879053402833,"base_speed_m_s":0.5557769550012063,"lane_progress_m":1.6942898913004067,"completed_lanes":0,"position_error_m":3.3057101087217187,"lift_target_m":0.0,"lift_m":-0.0005929089807371539,"front_range_m":0.4257314010798388,"brake_trigger_m":0.43137712927335004,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818510865,"cargo_margin_m":null,"cargo_support_n":4.905000000000032,"cargo_x_m":-2.4999999994812545,"cargo_y_m":-2.69999999990173,"result":"running"},{"t_s":4.679999999999707,"lane":1,"phase":"obstacle_brake","base_x_m":-3.1757668471613467,"base_y_m":-2.6999867605570307,"base_speed_m_s":0.06842194462082939,"lane_progress_m":1.8242331528386533,"completed_lanes":0,"position_error_m":3.1757668471889438,"lift_target_m":0.0,"lift_m":-0.0005900628317594787,"front_range_m":0.2958346748924282,"brake_trigger_m":0.43137712927335004,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.25981588185073257,"cargo_margin_m":null,"cargo_support_n":4.905000000000017,"cargo_x_m":-2.499999999403741,"cargo_y_m":-2.699999999901339,"result":"running"},{"t_s":5.1899999999996504,"lane":1,"phase":"obstacle_brake","base_x_m":-3.1870577373813904,"base_y_m":-2.6999868222287677,"base_speed_m_s":0.024148505338177945,"lane_progress_m":1.8129422626186096,"completed_lanes":0,"position_error_m":3.187057737408634,"lift_target_m":0.0,"lift_m":-0.0005959575047215968,"front_range_m":0.30707630509439277,"brake_trigger_m":0.43137712927335004,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.25981588185103677,"cargo_margin_m":null,"cargo_support_n":4.904999999999996,"cargo_x_m":-2.49999999932592,"cargo_y_m":-2.6999999999011424,"result":"running"},{"t_s":5.689999999999595,"lane":1,"phase":"obstacle_brake","base_x_m":-3.1870451033891642,"base_y_m":-2.6999868277166588,"base_speed_m_s":0.004375640136764506,"lane_progress_m":1.8129548966108358,"completed_lanes":0,"position_error_m":3.187045103416385,"lift_target_m":0.0,"lift_m":-0.0005958152547022135,"front_range_m":0.3070616514780126,"brake_trigger_m":0.43137712927335004,"rack_height_m":2.5,"cargo_state":"on_floor","cargo_rack":null,"cargo_top_m":0.2598158818508308,"cargo_margin_m":null,"cargo_support_n":4.905000000000038,"cargo_x_m":-2.499999999249897,"cargo_y_m":-2.6999999999010518,"result":"obstacle_stop"}]}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const config = JSON.parse($("data").textContent);
+const phases = {face_aisle:"통로 정렬",drive_to_lift:"승강 위치로 주행",raise:"상승",lower:"하강",drive_to_exit:"출구로 주행",face_crossing:"연결로 방향 정렬",change_aisle:"연결로 이동",obstacle_brake:"장애물 앞 감속"};
+const states = {supported:"상판에 안착",settling:"안착 중",overhang:"상판 밖 돌출",on_floor:"바닥에 놓임",unsupported:"상판·바닥 지지 미검출",empty:"화물 없음"};
+const results = {obstacle_stop:"장애물 앞 정차",cargo_contact:"화물 접촉",rack_contact:"선반 접촉",timeout:"시간 초과",cancelled:"실행 취소",simulation_error:"시뮬레이션 오류",outside_aisle:"통로 이탈",lost_station:"정차 위치 이탈"};
+const fmt = (v,d=2) => Number.isFinite(v) ? v.toFixed(d) : "—";
+const unit = (v,s,d=2,scale=1) => Number.isFinite(v) ? fmt(v*scale,d)+" "+s : "—";
+const finite = Number.isFinite;
+let rows=[], times=[], index=0, playing=false, lastClock=null, playTime=0, animation=null;
+function pause(){playing=false;cancelAnimationFrame(animation);lastClock=null;$("play").textContent="재생"}
+function loadRows(list,name){
+ if(!Array.isArray(list)||!list.length)throw Error("순회 표본이 없습니다.");
+ let prev=0;
+ const timestamps=list.map((r,i)=>{
+  if(!r||!Number.isInteger(r.lane)||r.lane<1||r.lane>4||typeof r.phase!=="string"||typeof r.result!=="string")throw Error((i+1)+"번째 표본의 순회 형식을 확인하세요.");
+  const t=r.t_s===null&&r.result==="simulation_error"?prev:r.t_s;
+  if(!finite(t)||t<prev)throw Error((i+1)+"번째 시각이 유효하지 않습니다.");
+  prev=t;return t;
+ });
+ pause();rows=list;times=timestamps;$("source").textContent=name;$("error").textContent="";
+ const last=rows.at(-1), complete=last.result==="passed"&&last.completed_lanes===4&&last.phase==="drive_to_exit";
+ const outcome=$("outcome");outcome.textContent="종료 결과 · "+(complete?"4개 통로 완주":results[last.result]||"부분 기록");outcome.classList.toggle("warn",!complete);
+ $("seek").max=String(rows.length-1);const menu=$("events");menu.replaceChildren(new Option("주요 동작으로 이동",""));
+ rows.forEach((r,i)=>{if(i===0||r.phase!==rows[i-1].phase||r.cargo_state!==rows[i-1].cargo_state||i===rows.length-1)
+  menu.add(new Option(fmt(times[i],1)+" s · "+r.lane+"통로 "+(results[r.result]||phases[r.phase]||r.phase),String(i)))});
+ show(rows.length-1);
+}
+function map(r){
+ const c=$("map"),g=c.getContext("2d"),w=c.width,h=c.height;
+ const sx=x=>w/2+x*61, sy=y=>h/2-y*44;
+ g.clearRect(0,0,w,h);g.font="17px system-ui";
+ config.racks.forEach(k=>{g.fillStyle="#48605a";g.fillRect(sx(k.x-k.hx),sy(k.y+k.hy),122*k.hx,88*k.hy)});
+ config.aisles.forEach((y,n)=>{g.strokeStyle="#687b72";g.setLineDash([4,8]);g.beginPath();g.moveTo(sx(-config.length/2),sy(y));g.lineTo(sx(config.length/2),sy(y));g.stroke();g.setLineDash([]);g.fillStyle="#e0e9df";g.fillText("A"+(n+1),18,sy(y)+5)});
+ g.strokeStyle="#55d7bd";g.lineWidth=3;g.beginPath();let started=false;
+ for(let j=0;j<=index;j++){const v=rows[j];if(!finite(v.base_x_m)||!finite(v.base_y_m)){started=false;continue}const x=sx(v.base_x_m),y=sy(v.base_y_m);if(started)g.lineTo(x,y);else g.moveTo(x,y);started=true}g.stroke();g.lineWidth=1;
+ if(finite(r.cargo_x_m)&&finite(r.cargo_y_m)){g.fillStyle="#ffb865";g.fillRect(sx(r.cargo_x_m)-7,sy(r.cargo_y_m)-6,14,12)}
+ if(finite(r.base_x_m)&&finite(r.base_y_m)){g.beginPath();g.arc(sx(r.base_x_m),sy(r.base_y_m),8,0,2*Math.PI);g.fillStyle="#69eed1";g.fill();g.strokeStyle="#102925";g.lineWidth=2;g.stroke();g.lineWidth=1}
+}
+function chart(){
+ const c=$("plot"),g=c.getContext("2d"),w=c.width,h=c.height;
+ const px=t=>35+(w-44)*(t-times[0])/Math.max(0.001,times.at(-1)-times[0]), py=v=>h-12-v*245;
+ g.clearRect(0,0,w,h);g.font="14px system-ui";g.fillStyle="#596761";
+ for(const v of [0,.25]){g.fillText(String(v*100),2,py(v)+3);g.strokeStyle="#dee4de";g.beginPath();g.moveTo(32,py(v));g.lineTo(w,py(v));g.stroke()}
+ function line(key,color,dash){
+  g.beginPath();g.strokeStyle=color;g.lineWidth=2;g.setLineDash(dash);let started=false;
+  rows.forEach((r,i)=>{if(!finite(r[key])){started=false;return}if(started)g.lineTo(px(times[i]),py(r[key]));else g.moveTo(px(times[i]),py(r[key]));started=true});g.stroke();g.setLineDash([]);
+ }
+ line("lift_target_m","#a17b45",[6,4]);line("lift_m","#227361",[]);g.strokeStyle="#25362e";g.lineWidth=1;g.beginPath();g.moveTo(px(times[index]),0);g.lineTo(px(times[index]),h);g.stroke();
+}
+function show(i){
+ index=i;const r=rows[i];$("seek").value=String(i);$("time").textContent=fmt(times[i],2)+" / "+fmt(times.at(-1),2)+" s";
+ $("phase").textContent=r.lane+"통로 · "+(phases[r.phase]||r.phase);
+ $("completion").textContent=String(r.completed_lanes??"—")+" / 4 완료";
+ $("position").textContent="위치 ("+fmt(r.base_x_m)+", "+fmt(r.base_y_m)+") m";
+ const cargo=(states[r.cargo_state]||"기록 없음")+(r.cargo_rack?" · "+r.cargo_rack+"번 선반":"");
+ const pairs=[["주행 속도",unit(r.base_speed_m_s,"m/s")],["리프트",unit(r.lift_m,"cm",1,100)],["전방 거리",r.front_range_m===null?"반사 없음":unit(r.front_range_m,"m")],["화물 상태",cargo],["선반 상판",unit(r.rack_height_m,"m")],["화물 꼭대기",unit(r.cargo_top_m,"m")],["수직 지지력",unit(r.cargo_support_n,"N")],["상판 가장자리 여유",unit(r.cargo_margin_m,"cm",1,100)]];
+ if(finite(r.brake_trigger_m))pairs.push(["감속 시작 거리",unit(r.brake_trigger_m,"m")]);
+ const metrics=$("metrics");metrics.replaceChildren();
+ for(const [label,value] of pairs){const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");div.className="line";dt.textContent=label;dd.textContent=value;div.append(dt,dd);metrics.append(div)}
+ map(r);chart();
+}
+function tick(now){if(!playing)return;if(lastClock!==null)playTime+=(now-lastClock)*Number($("speed").value)/1000;lastClock=now;
+ let i=index;while(i+1<rows.length&&times[i+1]<=playTime)i++;if(i!==index)show(i);
+ if(index===rows.length-1){pause();return}animation=requestAnimationFrame(tick)}
+$("play").onclick=()=>{if(playing){pause();return}if(index===rows.length-1)show(0);playTime=times[index];playing=true;$("play").textContent="일시정지";animation=requestAnimationFrame(tick)};
+$("seek").oninput=e=>{pause();show(Number(e.target.value))};
+$("events").onchange=e=>{if(e.target.value!==""){pause();show(Number(e.target.value));e.target.value=""}};
+$("file").onchange=async e=>{const file=e.target.files[0];if(!file)return;
+ try{const bytes=new Uint8Array(await file.arrayBuffer());const enc=bytes[0]===255&&bytes[1]===254?"utf-16le":bytes[0]===254&&bytes[1]===255?"utf-16be":"utf-8";
+ const lines=new TextDecoder(enc,{fatal:true}).decode(bytes).trim().split(/\r?\n/).filter(s=>s.trim());
+ loadRows(lines.map(s=>JSON.parse(s)),file.name)}catch(err){$("error").textContent="파일을 읽지 못했습니다. "+err.message}finally{e.target.value=""}};
+loadRows(config.rows,"내장 시뮬레이션 기록");
+</script>
+</html>

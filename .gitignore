@@ -1,4 +1,11 @@
 ﻿third_party/
 __pycache__/
 *.png
+!docs/media/item-mismatch.png
+!docs/media/roll-cage.png
+!docs/media/dense-loading.png
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 

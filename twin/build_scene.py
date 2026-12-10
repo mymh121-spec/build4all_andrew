@@ -6,14 +6,24 @@ MuJoCo Menagerie의 G1(손 포함)에서 다리를 제거하고, 직접 만든 �
 from pathlib import Path
 
 import mujoco
+from aisle_layout import AISLE_Y, CARGO_LAYOUTS, DEFAULT_RACK_HEIGHT_M, TURN_X, RackHeightError, cargo_position, warehouse_racks
+from cargo_model import CargoModelError, load_cargo
 
 ROOT = Path(__file__).resolve().parent.parent
 G1_XML = ROOT / "third_party" / "mujoco_menagerie" / "unitree_g1" / "g1_with_hands.xml"
 
 # 베이스 이동 파라미터
-WHEEL_X = (-0.30, -0.10, 0.10, 0.30)   # 한쪽 궤도의 로드휠 x 위치
-TRACK_Y = 0.36                           # 궤도 중심의 y 오프셋
-WHEEL_R = 0.10
+WHEEL_X = (-0.21, -0.07, 0.07, 0.21)
+TRACK_Y = 0.21                    # 차동 구동 계산에도 사용하는 좌우 궤도 중심 오프셋 [m]
+WHEEL_R = 0.065
+TRACK_HALF_WIDTH = 0.04
+WHEEL_DROP = 0.113                # 서스펜션 무부하 상태에서 차체 중심과 차축 사이의 높이 [m]
+LIFT_TRAVEL = 0.25  # 리프트의 최대 변위 [m]
+TABLE_TOP = 0.55
+SPHERE_RADIUS = 0.25
+# 범퍼 앞쪽의 차체 높이 3점과 하단 4 cm 간격 13점 (이름, 좌우 위치, 차체 기준 높이).
+FRONT_RAYS = (("left", TRACK_Y, 0.0), ("center", 0.0, 0.0), ("right", -TRACK_Y, 0.0)) + tuple(
+    (f"low_{i}", (i - 6) * 0.04, -0.095) for i in range(13))
 
 WORLD_XML = f"""
 <mujoco model="warehouse">
@@ -35,38 +45,55 @@ WORLD_XML = f"""
     <light pos="0 0 4" dir="0 0 -1" diffuse="0.6 0.6 0.6"/>
     <geom name="floor" type="plane" size="6 6 0.1" material="floor"/>
 
+    FURNITURE
+
+    <!-- 궤도 베이스 -->
+    <body name="base" pos="-0.4 0 {WHEEL_R + WHEEL_DROP}">
+      <freejoint name="base_free"/>
+      <geom name="chassis" type="box" size="0.23 0.16 0.055" mass="16" rgba="0.2 0.25 0.3 1"/>
+      <site name="lift_anchor" pos="0 0 0.04"/>
+      <body name="carriage">
+        <joint name="lift" type="slide" axis="0 0 1" range="0 {LIFT_TRAVEL}" damping="100"/>
+        <geom type="box" pos="0 0 0.065" size="0.13 0.12 0.015" mass="1"
+              contype="0" conaffinity="0" rgba="0.55 0.60 0.64 1"/>
+        <site name="mount" pos="0 0 0.08"/>
+      </body>
+      <site name="base_imu" pos="0 0 0"/>
+      FRONT_SITES
+      WHEELS
+    </body>
+
+    OBJECTS
+  </worldbody>
+  <tendon>
+    <spatial name="lift_column" width="0.055" rgba="0.6 0.65 0.7 1">
+      <site site="lift_anchor"/><site site="mount"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    ACTUATORS
+    <position name="lift" joint="lift" kp="30000" kv="1100" ctrlrange="0 {LIFT_TRAVEL}" forcerange="-900 900"/>
+  </actuator>
+  <sensor>
+    FRONT_RANGES
+    <framepos name="base_pos" objtype="site" objname="base_imu"/>
+    <framelinvel name="base_vel" objtype="site" objname="base_imu"/>
+    <gyro name="base_gyro" site="base_imu"/>
+    <jointpos name="lift_height" joint="lift"/>
+  </sensor>
+</mujoco>
+"""
+
+WORKSTATION = f"""
     <!-- 선반(작업대) -->
     <body name="table" pos="1.05 0 0">
-      <geom type="box" pos="0 0 0.275" size="0.30 0.55 0.275" rgba="0.55 0.45 0.3 1"/>
+      <geom type="box" pos="0 0 {TABLE_TOP / 2}" size="0.30 0.55 {TABLE_TOP / 2}" rgba="0.55 0.45 0.3 1"/>
     </body>
     <!-- 목적지 선반(오른쪽) -->
     <body name="shelf" pos="0.55 -0.95 0">
       <geom type="box" pos="0 0 0.20" size="0.30 0.30 0.20" rgba="0.35 0.45 0.6 1"/>
     </body>
 
-    <!-- 궤도 베이스 -->
-    <body name="base" pos="-0.4 0 0.22">
-      <freejoint name="base_free"/>
-      <geom name="chassis" type="box" size="0.38 0.30 0.09" density="350" rgba="0.2 0.25 0.3 1"/>
-      <site name="mount" pos="0.0 0 0.09"/>
-      <site name="base_imu" pos="0 0 0"/>
-      <!-- 궤도 벨트(시각용) -->
-      <geom type="box" pos="0 {TRACK_Y} -0.12" size="0.46 0.07 0.11" contype="0" conaffinity="0" rgba="0.1 0.1 0.1 1"/>
-      <geom type="box" pos="0 {-TRACK_Y} -0.12" size="0.46 0.07 0.11" contype="0" conaffinity="0" rgba="0.1 0.1 0.1 1"/>
-      WHEELS
-    </body>
-
-    OBJECTS
-  </worldbody>
-  <actuator>
-    ACTUATORS
-  </actuator>
-  <sensor>
-    <framepos name="base_pos" objtype="site" objname="base_imu"/>
-    <framelinvel name="base_vel" objtype="site" objname="base_imu"/>
-    <gyro name="base_gyro" site="base_imu"/>
-  </sensor>
-</mujoco>
 """
 
 
@@ -75,16 +102,26 @@ def _wheels():
     for side, sy in (("L", TRACK_Y), ("R", -TRACK_Y)):
         for i, x in enumerate(WHEEL_X):
             n = f"{side}{i}"
+            belt = ""
+            if i == 1:
+                # 벨트 외형은 회전하지 않는 서스펜션을 따라간다. 질량과 바닥 접촉은 실제 로드휠에 둔다.
+                visual = 'contype="0" conaffinity="0" mass="0" rgba="0.12 0.14 0.16 1"'
+                width = TRACK_HALF_WIDTH - 0.002
+                belt = f'<geom type="box" pos="{-x} 0 0" size="{WHEEL_X[-1]} {width} {WHEEL_R}" {visual}/>'
+                for end in (WHEEL_X[0], WHEEL_X[-1]):
+                    belt += (f'<geom type="cylinder" fromto="{end-x} {-width} 0 {end-x} {width} 0" '
+                             f'size="{WHEEL_R}" {visual}/>')
             # 슬라이드 조인트 + 스프링/댐퍼 = 물렁한 서스펜션
             xml.append(f"""
-      <body name="susp_{n}" pos="{x} {sy} -0.12">
-        <inertial pos="0 0 0" mass="0.5" diaginertia="0.001 0.001 0.001"/>
-        <joint name="susp_{n}" type="slide" axis="0 0 1" range="-0.06 0.05"
-               stiffness="2500" damping="180" springref="0"/>
+      <body name="susp_{n}" pos="{x} {sy} {-WHEEL_DROP}">
+        <inertial pos="0 0 0" mass="0.25" diaginertia="0.0003 0.0003 0.0003"/>
+        <joint name="susp_{n}" type="slide" axis="0 0 1" range="-0.022 0.025"
+               stiffness="6000" damping="135" springref="0"/>
+        {belt}
         <body name="wheel_{n}">
           <joint name="drive_{n}" type="hinge" axis="0 1 0" damping="0.2"/>
-          <geom type="cylinder" fromto="0 -0.06 0 0 0.06 0" size="{WHEEL_R}" mass="1.5"
-                friction="1.0 0.01 0.001" rgba="0.3 0.3 0.3 1"/>
+          <geom type="cylinder" fromto="0 {-TRACK_HALF_WIDTH} 0 0 {TRACK_HALF_WIDTH} 0" size="{WHEEL_R}" mass="0.65"
+                friction="1.0 0.01 0.001" rgba="0.22 0.24 0.26 1"/>
         </body>
       </body>""")
             act.append(f'<velocity name="drive_{n}" joint="drive_{n}" kv="12" ctrlrange="-40 40"/>')
@@ -93,30 +130,44 @@ def _wheels():
 
 def _objects():
     """모양이 제각각인 물체들 (비정형)."""
-    z = 0.58  # 선반 위(0.55) 살짝 위에서 떨군다
+    gap = 0.003  # 각 물체의 최저점과 지지면 사이의 초기 간격 [m]
+    bottom = TABLE_TOP + gap
     return f"""
-    <body name="obj_box" pos="1.0 0.30 {z}">
+    <body name="obj_box" pos="0.824 0.15 {bottom + 0.04}">
       <freejoint/>
       <geom type="box" size="0.07 0.05 0.04" mass="0.25" rgba="0.8 0.6 0.3 1"/>
     </body>
-    <body name="obj_bottle" pos="1.0 0.12 {z}">
+    <body name="obj_bottle" pos="1.0 0.12 {bottom + 0.08}">
       <freejoint/>
       <geom type="cylinder" size="0.032 0.08" mass="0.30" rgba="0.2 0.6 0.9 1"/>
       <geom type="cylinder" pos="0 0 0.10" size="0.015 0.02" mass="0.02" rgba="0.9 0.9 0.9 1"/>
     </body>
-    <body name="obj_banana" pos="1.0 -0.05 {z}">
+    <body name="obj_banana" pos="1.0 -0.05 {bottom + 0.02}">
       <freejoint/>
       <geom type="capsule" fromto="-0.07 0 0 0 0.02 0" size="0.02" mass="0.06" rgba="0.95 0.85 0.2 1"/>
       <geom type="capsule" fromto="0 0.02 0 0.07 0 0" size="0.02" mass="0.06" rgba="0.95 0.85 0.2 1"/>
     </body>
-    <body name="obj_sack" pos="1.0 -0.25 {z}">
+    <body name="obj_sack" pos="1.0 -0.25 {bottom + 0.05}">
       <freejoint/>
       <geom type="ellipsoid" size="0.09 0.06 0.05" mass="0.35" rgba="0.75 0.55 0.45 1"/>
     </body>
-    <body name="obj_bracket" pos="1.1 0.0 {z}">
+    <body name="obj_bracket" pos="1.1 0.0 {bottom + 0.015}">
       <freejoint/>
       <geom type="box" pos="0 0 0" size="0.06 0.015 0.015" mass="0.1" rgba="0.5 0.5 0.55 1"/>
       <geom type="box" pos="0.045 0 0.04" size="0.015 0.015 0.04" mass="0.1" rgba="0.5 0.5 0.55 1"/>
+    </body>
+    <!-- 30 x 20 cm 금속 빵 트레이. 다섯 충돌 형상 사이의 내부 공간은 비어 있다. -->
+    <body name="obj_tray" pos="1.14 0.37 {bottom + 0.003}">
+      <freejoint/>
+      <geom name="tray_floor" type="box" size="0.15 0.10 0.003" mass="0.20" rgba="0.62 0.68 0.72 1"/>
+      <geom name="tray_front" type="box" pos="-0.147 0 0.015" size="0.003 0.10 0.012" mass="0.02" rgba="0.79 0.82 0.85 1"/>
+      <geom name="tray_back" type="box" pos="0.147 0 0.015" size="0.003 0.10 0.012" mass="0.02" rgba="0.79 0.82 0.85 1"/>
+      <geom name="tray_left" type="box" pos="0 0.097 0.015" size="0.144 0.003 0.012" mass="0.03" rgba="0.79 0.82 0.85 1"/>
+      <geom name="tray_right" type="box" pos="0 -0.097 0.015" size="0.144 0.003 0.012" mass="0.03" rgba="0.79 0.82 0.85 1"/>
+    </body>
+    <body name="obj_sphere" pos="0.66 1.18 {SPHERE_RADIUS + gap}">
+      <freejoint/>
+      <geom name="cargo_sphere" type="sphere" size="{SPHERE_RADIUS}" mass="1.0" rgba="0.12 0.67 0.55 1"/>
     </body>
     """
 
@@ -199,7 +250,10 @@ def add_hands(spec):
 
 def load_upper_body():
     """G1에서 다리·자유관절·키프레임을 제거하고 상체만 남긴다. 손은 5지 손으로 교체."""
-    spec = mujoco.MjSpec.from_file(str(G1_XML))
+    if not G1_XML.is_file():
+        raise FileNotFoundError(f"G1 모델을 찾을 수 없습니다. README의 준비 절차를 확인하세요. {G1_XML}")
+    # Python이 파일을 열고 MuJoCo에는 상대 에셋 이름만 전달한다 (Windows 한글 경로 지원).
+    spec = mujoco.MjSpec.from_string(G1_XML.read_text(encoding="utf-8"))
     for a in list(spec.actuators):
         if any(k in a.name for k in ("hip", "knee", "ankle")):
             spec.delete(a)
@@ -212,15 +266,47 @@ def load_upper_body():
     for leg in ("left_hip_pitch_link", "right_hip_pitch_link"):
         spec.delete(spec.body(leg))
     add_hands(spec)
+    mesh_dir = G1_XML.parent / spec.meshdir
+    used_meshes = {geom.meshname for geom in spec.geoms}
+    for mesh in list(spec.meshes):
+        if mesh.name not in used_meshes:
+            spec.delete(mesh)
+    spec.assets = {mesh.file: (mesh_dir / mesh.file).read_bytes() for mesh in spec.meshes}
     return spec
 
 
-def build(mount_z=0.08):
+def build(mount_z=0.08, *, four_aisles=False, rack_height_m=None, cargo_layout="centered", cargo_model=None):
+    if rack_height_m is not None and not four_aisles:
+        raise RackHeightError("--rack-height-m requires --four-aisles")
+    if not four_aisles and cargo_layout != "centered":
+        raise ValueError("--cargo-layout requires --four-aisles")
+    if cargo_model is not None and (not four_aisles or cargo_layout == "empty"):
+        raise CargoModelError("--cargo-model requires --four-aisles with a non-empty cargo layout")
+    if cargo_layout not in CARGO_LAYOUTS:
+        raise ValueError(f"unknown cargo layout: {cargo_layout}")
+    height = DEFAULT_RACK_HEIGHT_M if rack_height_m is None else rack_height_m
     wheels, acts = _wheels()
+    sites, sensors = [], []
+    if four_aisles:
+        for name, y, z in FRONT_RAYS:
+            sites.append(f'<site name="front_{name}" pos="0.28 {y} {z}" zaxis="1 0 0" size="0.003" group="4"/>')
+            sensors.append(f'<rangefinder name="range_{name}" site="front_{name}"/>')
     xml = (WORLD_XML.replace("WHEELS", wheels)
+           .replace("FRONT_SITES", "\n".join(sites))
+           .replace("FRONT_RANGES", "\n".join(sensors))
            .replace("ACTUATORS", acts)
-           .replace("OBJECTS", _objects()))
+           .replace("FURNITURE", warehouse_racks(height, "empty" if cargo_model is not None else cargo_layout)
+                    if four_aisles else WORKSTATION)
+           .replace("OBJECTS", "" if four_aisles else _objects()))
     world = mujoco.MjSpec.from_string(xml)
+    if cargo_model is not None:
+        cargo, low, high, com = load_cargo(cargo_model)
+        position = cargo_position(height, cargo_layout, low, high, com[1])
+        world.attach(cargo, frame=world.worldbody.add_frame(pos=position), prefix="rack_top_")
+    if four_aisles:
+        world.body("base").pos = [-TURN_X, AISLE_Y[0], WHEEL_R + WHEEL_DROP]
+        world.geom("floor").size = [12, 9, 0.1]
+        world.material("floor").reflectance = 0.0
     g1 = load_upper_body()
     site = world.site("mount")
     site.pos = [0.0, 0.0, mount_z]

@@ -1,0 +1,5 @@
+{
+  "orders": [
+    {"ship_date": "2027-03-05", "destination": "B", "items": {"LONG_BOX": 2, "ROLL_TRAY": 1, "BARE_ROLL": 1}}
+  ]
+}

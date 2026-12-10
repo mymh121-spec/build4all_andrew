@@ -1,0 +1,11 @@
+<mujoco model="carton">
+  <asset>
+    <mesh name="carton_shape" file="carton.obj" scale="0.001 0.001 0.001"/>
+  </asset>
+  <worldbody>
+    <body name="carton">
+      <freejoint/>
+      <geom type="mesh" mesh="carton_shape" mass="0.50" rgba="0.18 0.52 0.75 1"/>
+    </body>
+  </worldbody>
+</mujoco>

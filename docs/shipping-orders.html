@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>출고 주문표 · 물류센터 트윈</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ec;color:#193432;font:16px/1.55 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:930px;margin:0 auto;padding:46px 22px}h1,h2,p,figure{margin:0}h1{font-size:clamp(34px,6vw,56px);letter-spacing:-.07em}h2{font-size:21px;letter-spacing:-.045em}
+.intro,small{color:#50645c}.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;margin:22px 0}.card{background:#fffef9;border:1px solid #c7d4c8;border-radius:12px;padding:20px}
+input,button{font:inherit;border:1px solid #a6b6a8;border-radius:6px;padding:6px 10px;background:white;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #db9732}
+label{font-weight:650}input[type=date]{margin-left:8px;max-width:100%}#days{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 20px}#days button{font-size:14px}button[aria-pressed=true]{background:#deeee5;border-color:#427864}
+.sku{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #dbe2d8;padding:12px 0;gap:10px}.sku input{width:66px}.sku small{display:block;font-weight:450}.sku i{display:inline-block;width:12px;height:12px;border-radius:2px;background:#4094b5;margin-right:7px}.sku i.orange{background:#db893a}
+.stack{background:#eaf0e7;padding:16px;border-radius:8px;margin:16px 0 8px}.layer{display:grid;grid-template-columns:26px 1fr 1fr;gap:5px;align-items:center;margin:4px 0}.layer small{font-size:12px}.cell{border:1px dashed #95a99e;color:#667a70;text-align:center;padding:5px 2px;font-size:14px;border-radius:3px}.PARTS,.SUPPLIES{font-weight:650;border:1px solid #608ca0;background:#bed9e5;color:#113743}.SUPPLIES{border-color:#bb824f;background:#efd1ad;color:#4d3016}.wood{height:9px;margin-left:31px;background:#99724e}.status{margin:14px 0;min-height:24px}.error{color:#933a20}
+.primary{background:#126552;color:white;border:0;font-weight:650;padding:10px 14px}.primary:disabled{background:#d0d9d2;color:#43574b;cursor:default}code{display:block;padding:12px;background:#e6ede5;overflow-wrap:anywhere;border-radius:6px;font-size:13px;margin-top:6px}
+@media(max-width:650px){main{padding:24px 14px}.grid{grid-template-columns:1fr}.card{padding:16px}}
+</style></head><body><main>
+<h1>출고 주문표</h1><p class="intro">출고일과 P-01에서 적재할 품목별 수량을 정하세요.</p>
+<div class="grid"><section class="card"><label>출고일 <input id="day" type="date" value="2027-03-03"></label><div id="days" aria-label="등록한 출고일"></div>
+<label id="routeLabel">롤테이너 목적지 <select id="route"><option>A</option><option>B</option></select></label>
+<div class="sku"><label for="parts"><i></i>부품 상자<small>PARTS · 240 g</small></label><input id="parts" type="number" min="0" max="3" step="1"></div>
+<div class="sku"><label for="supplies"><i class="orange"></i>소모품 상자<small>SUPPLIES · 160 g</small></label><input id="supplies" type="number" min="0" max="3" step="1"></div>
+<div id="fleetCargo">
+<div class="sku"><label for="longBox">긴 상자<small>LONG_BOX · 280 g</small></label><input id="longBox" type="number" min="0" max="32" step="1"></div>
+<div class="sku"><label for="rollTray">홈 트레이에 담은 원통<small>ROLL_TRAY · 220 g</small></label><input id="rollTray" type="number" min="0" max="32" step="1"></div>
+<div class="sku"><label for="bareRoll">맨원통<small>BARE_ROLL · 110 g</small></label><input id="bareRoll" type="number" min="0" max="32" step="1"></div></div>
+<small>날짜와 목적지별로 수량을 입력하세요. 모든 수량을 0으로 바꾸면 선택한 주문이 빠집니다.</small></section>
+<section class="card"><h2>P-01 적재 계획</h2><div id="plan" class="stack" aria-label="주문 수량에 따른 적재 예상도"></div>
+<small>원통과 원통 트레이는 바닥에 한 단으로 놓습니다. 혼합 주문에서 상자는 같은 규격끼리 두 단까지 쌓습니다.</small>
+<p id="status" class="status" role="status"></p><button id="save" class="primary">날짜별 주문표 저장</button></section></div>
+<label>실행 방식 <select id="mode"><option value="fleet">두 로봇 · 섹터 카메라와 재고 DB</option><option value="single">한 로봇 · 예제 재고</option></select></label><p id="stockHint"></p>
+<p id="stockHelp"><a href="FLEET.md">처음 입고하고 DB 만들기</a> · <a href="media/sector-stock.html">섹터별 재고와 입출고 이력 예시</a></p>
+<p>저장한 JSON을 저장소 루트에 놓고 아래 명령을 실행하세요.</p><code id="command"></code>
+</main><script>
+"use strict";
+const $=id=>document.getElementById(id);
+const fleetOrders=new Map([["2027-03-03 A",[2,2]],["2027-03-04 B",[1,1]]]);
+const singleOrders=new Map([["2027-03-03 A",[2,2]],["2027-03-04 A",[1,1]]]);
+let dates=fleetOrders;
+const inputs=["parts","supplies","longBox","rollTray","bareRoll"].map($);
+const codes=["PARTS","SUPPLIES","LONG_BOX","ROLL_TRAY","BARE_ROLL"], names=["부품","소모품","긴 상자","원통 트레이","맨원통"];
+const grams=[240,160,280,220,110], lengths=[160,160,220,220,210], widths=[130,130,120,160,180];
+function mixedRows(q){
+  const rows=[[]];let used=0;
+  for(const k of [2,3,4,0,1]){
+    let left=q[k]||0;
+    while(left>0){
+      const stack=Math.min(left,k<3?2:1);
+      if(used&&used+20+widths[k]>620){rows.push([]);used=0;}
+      used+=(used?20:0)+widths[k];
+      rows[rows.length-1].push({k,stack});left-=stack;
+    }
+  }
+  return rows;
+}
+function limit(){return $("mode").value==="fleet"?32:3;}
+function capacity(){return $("mode").value==="fleet"?32:6;}
+function invalid(q) {
+  if(q.some(n=>!Number.isInteger(n)||n<0||n>limit())||q.reduce((a,b)=>a+b,0)>capacity())return true;
+  if(!q.slice(2).some(Boolean))return false;
+  const rows=mixedRows(q);
+  return rows.reduce((n,row)=>n+Math.max(...row.map(c=>lengths[c.k])),20*(rows.length-1))>730;
+}
+function drawPlan(parts,fleet){
+  const plan=$("plan");
+  plan.replaceChildren();
+  if(!parts.length){plan.textContent="적재할 상자 없음";return;}
+  if(fleet&&parts.some(k=>k>=2)){
+    for(const [i,row] of mixedRows(codes.map((_,k)=>parts.filter(n=>n===k).length)).entries()){
+      const line=document.createElement("div");line.className="layer";
+      line.style.gridTemplateColumns="26px repeat("+row.length+",1fr)";
+      const label=document.createElement("small");label.textContent=(i+1)+"줄";line.append(label);
+      for(const c of row){const cell=document.createElement("span");cell.className="cell";cell.textContent=names[c.k]+" × "+c.stack;line.append(cell);}
+      plan.append(line);
+    }
+    return;
+  }
+  const columns=Math.min(fleet?4:3,Math.max(Math.min(2,parts.length),Math.ceil(parts.length/2)));
+  const rows=Math.ceil(parts.length/(columns*2));
+  for(let row=0;row<rows;row++){
+    if(rows>1){
+      const heading=document.createElement("small");
+      heading.textContent=(row+1)+"번째 줄"+(row===0?" · 안쪽":row===rows-1?" · 문 쪽":"");
+      plan.append(heading);
+    }
+    for(const layer of [1,0]){
+      const line=document.createElement("div"),label=document.createElement("small");
+      line.className="layer";
+      line.style.gridTemplateColumns="26px repeat("+columns+",1fr)";
+      label.textContent=(layer+1)+"단";line.append(label);
+      for(let col=0;col<columns;col++){
+        const index=(row*2+layer)*columns+(fleet?col:columns-1-col);
+        const k=parts[index],cell=document.createElement("span");
+        cell.className="cell "+(codes[k]||"");
+        cell.textContent=k===undefined?"빈 칸":names[k];line.append(cell);
+      }
+      plan.append(line);
+    }
+  }
+}
+function select(day,route=$("route").value) {
+  $("day").value=day;$("route").value=route;
+  const q=dates.get(day+" "+route)||[];inputs.forEach((e,i)=>e.value=Number.isNaN(q[i])?"":(q[i]??0));draw();
+}
+function draw() {
+  const day=$("day").value, q=inputs.map(e=>e.valueAsNumber);
+  const bad=invalid(q),total=q.reduce((a,b)=>a+b,0),parts=[];
+  const fleet=$("mode").value==="fleet";inputs.forEach(e=>e.max=limit());
+  $("stockHelp").hidden=!fleet;
+  $("fleetCargo").hidden=!fleet;
+  $("stockHint").textContent=fleet?"주문표의 신규 주문을 먼저 처리합니다. 재고가 부족하면 모은 상자는 보관하고, SQLite의 후순위 목록에서 부족분만 다시 찾습니다.":"각 품목 3개로 시작해 고정 팔레트에 적재합니다."
+  if(!bad) q.forEach((n,i)=>{for(let j=0;j<n;j++)parts.push(i);});
+  drawPlan(parts,fleet);
+  $("days").replaceChildren();
+  for(const key of Array.from(dates.keys()).sort()) {
+    const [date,route]=key.split(" ");
+    const b=document.createElement("button");b.textContent=fleet?date+" · "+route+"행":date;
+    b.setAttribute("aria-pressed",String(day===date&&$("route").value===route));b.onclick=()=>select(date,route);$("days").append(b);
+  }
+  const invalidDay=Array.from(dates).find(([,value])=>invalid(value));
+  let status=!day?"출고일을 선택하세요.":bad?"수량, 화물 치수 또는 적층 제한을 초과했습니다.":
+             invalidDay?invalidDay[0]+"의 수량을 수정하세요.":total===0?"선택한 날짜에 출고할 품목을 입력하세요.":
+             "총 "+total+"개 · 화물 질량 "+q.reduce((sum,n,k)=>sum+n*grams[k],0)+" g";
+  $("status").textContent=status;$("status").className="status"+(bad||invalidDay?" error":"");
+  $("save").disabled=!day||bad||!!invalidDay||!total;
+  $("command").textContent=day?"python twin/run_warehouse.py --pick-orders shipping-orders.json"+(fleet?" --stock-db warehouse.sqlite3":" --ship-date "+day)+" --viewer":"";
+}
+for(const input of inputs)input.oninput=()=>{
+  const day=$("day").value, q=inputs.map(e=>e.valueAsNumber);
+  const key=day+" "+$("route").value;
+  if(day){if(q.every(n=>n===0))dates.delete(key);else dates.set(key,q);}
+  draw();
+};
+$("mode").onchange=()=>{
+  const fleet=$("mode").value==="fleet";dates=fleet?fleetOrders:singleOrders;
+  $("routeLabel").hidden=!fleet;select($("day").value, fleet?$("route").value:"A");
+};
+$("route").onchange=()=>select($("day").value);
+$("day").onchange=()=>select($("day").value);
+$("save").onclick=()=>{
+  const orders=Array.from(dates).sort(([a],[b])=>a.localeCompare(b)).map(([key,q])=>{
+    const [ship_date,destination]=key.split(" ");
+    const items=Object.fromEntries(codes.map((sku,i)=>[sku,q[i]]).filter(([,n])=>n>0));
+    return dates===fleetOrders?{ship_date,destination,items}:{ship_date,items};
+  });
+  const url=URL.createObjectURL(new Blob([JSON.stringify({orders},null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.download="shipping-orders.json";a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+select($("day").value);
+</script></body></html>
