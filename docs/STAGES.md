@@ -8,11 +8,13 @@
 
 | 단계 | 변경 | 확인 방법 |
 |---|---|---|
-| 1. 공개 시연 | 저장소와 Pages에서 영상과 실습을 공개한다. | [84초 영상](https://mymh121-spec.github.io/build4all_andrew/) · [영문 실습](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=en) |
+| 1. 공개 시연 | 저장소와 Pages를 공개했다. 로그인 없는 브라우저에서 1280×720 영상이 84초(2,016프레임) 끝까지 재생됐고 실습의 예측·복구·배차 비교를 확인했다. | [84초 영상](https://mymh121-spec.github.io/build4all_andrew/) · [영문 실습](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=en) |
 | 2. 출고 주문표 | 빈 목록으로 시작한다. 예제는 버튼을 눌러 추가하고 사용자가 입력한 수량을 보존한다. | B행 한 건을 입력해 JSON을 저장한 뒤 여러 날짜와 예제 추가를 차례로 확인한다. |
 | 3. 제출 설명과 언어 | 출고 질문으로 시작하는 영문 설명에 모델 출처와 Codex의 역할을 명시했다. 실습은 영어와 한국어로 전환할 수 있다. | [제출 설명](SUBMISSION.md) · [한국어 실습](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=ko) |
 | 4. 예측 피드백 | 정답·오답 피드백에 R1의 판독 실패 또는 오배치 판독과 R2의 정상 적재 기록을 함께 표시한다. | 조건과 답을 바꿔 보류 행과 적재 행을 대조한다. |
 | 5. 거부 이력 | 기대한 카트 ID를 실제 판독값과 함께 SQLite에 저장한다. | 같은 목적지 A-01/A-02로 거부를 재현하고 DB를 다시 열어 비교한다. |
+
+이번 공개 범위는 GitHub까지다. Pages 주소는 Devpost의 프로젝트 체험 링크로 사용할 수 있다. 별도 영상 입력란에는 YouTube, Vimeo 또는 Youku의 공유 주소가 필요하다. [Devpost 영상 입력 안내](https://help.devpost.com/article/85-uploading-a-demo-video)
 
 ### 적용한 확장점
 
