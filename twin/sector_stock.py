@@ -11,7 +11,7 @@ from functools import partial
 from html import escape
 from pathlib import Path
 
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version
+from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version, read_product, split_carts, cart_label
 from pallet_order import DECK
 
 LEVEL_HEIGHTS = (DECK, 1.10, 2.00)
@@ -54,21 +54,21 @@ def canonical(code):
 CAPACITY = 3
 ISSUE_SCHEMA = """CREATE TABLE IF NOT EXISTS slot_issues(
  id INTEGER PRIMARY KEY, sector TEXT NOT NULL REFERENCES sectors(code), slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3),
- ship_date TEXT NOT NULL, robot TEXT NOT NULL, expected_sku TEXT NOT NULL, scanned_sku TEXT NOT NULL,
+ ship_date TEXT NOT NULL, robot TEXT NOT NULL, expected_sku TEXT NOT NULL, scanned_sku TEXT,
  t_s REAL NOT NULL, detected_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')), resolved_at TEXT)"""
 OPEN_ISSUE_INDEX = (
     "CREATE UNIQUE INDEX IF NOT EXISTS open_slot_issue ON slot_issues(sector,slot) WHERE resolved_at IS NULL"
 )
 DEFERRED_PICKS = """CREATE VIEW IF NOT EXISTS deferred_picks AS
  WITH picked AS (
-   SELECT m.ship_date, COALESCE(m.scanned_cart,'A') AS route, u.sku, COUNT(*) AS qty
+   SELECT m.ship_date, m.cart_no, COALESCE(m.scanned_cart,'A') AS route, u.sku, COUNT(*) AS qty
    FROM movements m JOIN units u ON u.id=m.unit
-   WHERE m.action='ship' GROUP BY m.ship_date,COALESCE(m.scanned_cart,'A'),u.sku
+   WHERE m.action='ship' GROUP BY m.ship_date,m.cart_no,COALESCE(m.scanned_cart,'A'),u.sku
  )
  SELECT d.rowid AS queue_seq, d.day AS ship_date, d.route AS destination, j.key AS sku, j.value AS requested,
-        COALESCE(p.qty,0) AS picked, j.value-COALESCE(p.qty,0) AS missing
+        COALESCE(p.qty,0) AS picked, j.value-COALESCE(p.qty,0) AS missing, d.cart_no AS cart_no
  FROM dispatches d JOIN json_each(d.manifest) j
- LEFT JOIN picked p ON p.ship_date=d.day AND p.route=d.route AND p.sku=j.key
+ LEFT JOIN picked p ON p.ship_date=d.day AND p.route=d.route AND p.cart_no=d.cart_no AND p.sku=j.key
  WHERE json_extract(d.result,'$.result') IN ('partial','needs_review') AND j.value>COALESCE(p.qty,0)"""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sectors(code TEXT PRIMARY KEY, marker INTEGER NOT NULL UNIQUE);
@@ -91,7 +91,7 @@ def connect(path, *, create=False):
     db.execute("PRAGMA foreign_keys=ON")
     try:
         if (
-            db.execute("PRAGMA user_version").fetchone()[0] < 8
+            db.execute("PRAGMA user_version").fetchone()[0] < 12
             and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'").fetchone()
         ):
             with db:
@@ -119,6 +119,12 @@ def register_sectors(db):
 def upgrade_item_history(db):
     if "scanned_sku" not in {r[1] for r in db.execute("PRAGMA table_info(movements)")}:
         db.execute("ALTER TABLE movements ADD COLUMN scanned_sku TEXT")
+    old_issue = next((c for c in db.execute("PRAGMA table_info(slot_issues)") if c[1] == "scanned_sku"), None)
+    if old_issue and old_issue[3]:
+        db.execute("ALTER TABLE slot_issues RENAME TO old_slot_issues")
+        db.execute(ISSUE_SCHEMA)
+        db.execute("INSERT INTO slot_issues SELECT * FROM old_slot_issues")
+        db.execute("DROP TABLE old_slot_issues")
     db.execute(ISSUE_SCHEMA)
     db.execute(OPEN_ISSUE_INDEX)
     if "scanned_cart" not in {r[1] for r in db.execute("PRAGMA table_info(movements)")}:
@@ -131,6 +137,18 @@ def upgrade_item_history(db):
         db.execute("""INSERT INTO dispatches(rowid,day,manifest,result)
                    SELECT rowid,day,manifest,result FROM old_dispatches""")
         db.execute("DROP TABLE old_dispatches")
+    if "cart_no" not in {r[1] for r in db.execute("PRAGMA table_info(dispatches)")}:
+        db.execute("DROP VIEW IF EXISTS deferred_picks")
+        db.execute("ALTER TABLE dispatches RENAME TO single_dispatches")
+        db.execute("""CREATE TABLE dispatches(day TEXT NOT NULL, manifest TEXT NOT NULL, result TEXT NOT NULL,
+                   route TEXT NOT NULL DEFAULT 'A' CHECK(route IN ('A','B')), cart_no INTEGER NOT NULL DEFAULT 0,
+                   PRIMARY KEY(day,route,cart_no))""")
+        db.execute("""INSERT INTO dispatches(rowid,day,manifest,result,route)
+                   SELECT rowid,day,manifest,result,route FROM single_dispatches""")
+        db.execute("DROP TABLE single_dispatches")
+        db.execute("ALTER TABLE movements ADD COLUMN cart_no INTEGER NOT NULL DEFAULT 0")
+    if "scanned_cart_id" not in {r[1] for r in db.execute("PRAGMA table_info(movements)")}:
+        db.execute("ALTER TABLE movements ADD COLUMN scanned_cart_id TEXT")
     db.execute(DEFERRED_PICKS)
     db.execute("""CREATE TABLE IF NOT EXISTS robot_batteries(
         robot TEXT PRIMARY KEY CHECK(robot IN ('R1','R2')),
@@ -140,7 +158,31 @@ def upgrade_item_history(db):
         id INTEGER PRIMARY KEY, at_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         ship_date TEXT NOT NULL, destination TEXT NOT NULL, robot TEXT NOT NULL,
         unit INTEGER NOT NULL REFERENCES units(id), scanned_cart TEXT, reason TEXT NOT NULL, t_s REAL NOT NULL)""")
-    db.execute("PRAGMA user_version=8")
+    db.execute("""CREATE TABLE IF NOT EXISTS sku_catalog(sku TEXT PRIMARY KEY, marker INTEGER UNIQUE NOT NULL,
+               spec TEXT NOT NULL)""")
+    if "expected_cart_id" not in {c[1] for c in db.execute("PRAGMA table_info(load_refusals)")}:
+        db.execute("ALTER TABLE load_refusals ADD COLUMN expected_cart_id TEXT")
+    db.execute("PRAGMA user_version=12")
+
+
+def product_catalog(db):
+    result = dict(CATALOG)
+    for sku, spec in db.execute("SELECT sku,spec FROM sku_catalog ORDER BY marker"):
+        result[sku] = read_product(json.loads(spec))
+    return result
+
+
+def register_product(db, spec):
+    item = read_product(spec)
+    sku = spec["sku"]
+    if sku in CATALOG:
+        raise ValueError("기존 품목의 코드는 재사용할 수 없습니다.")
+    saved = db.execute("SELECT spec FROM sku_catalog WHERE sku=?", (sku,)).fetchone()
+    if saved and read_product(json.loads(saved[0])) == item:
+        return
+    if saved or db.execute("SELECT 1 FROM sku_catalog WHERE marker=?", (item.marker,)).fetchone():
+        raise ValueError("이미 사용 중인 SKU 또는 품목 마커입니다.")
+    db.execute("INSERT INTO sku_catalog VALUES(?,?,?)", (sku, item.marker, json.dumps(spec)))
 
 
 def battery_levels(db):
@@ -176,7 +218,7 @@ def free_slots(db, sector, n):
 
 def put(db, sector, sku, n):
     sector = canonical(sector)
-    if sku not in CATALOG:
+    if sku not in product_catalog(db):
         raise ValueError(f"알 수 없는 품목: {sku}")
     for slot in free_slots(db, sector, n):
         uid = db.execute("INSERT INTO units(sku,sector,slot) VALUES(?,?,?)", (sku, sector, slot)).lastrowid
@@ -208,10 +250,12 @@ def move(db, source, destination, sku, n):
 
 def snapshot(db):
     stock = []
-    for row in db.execute("""SELECT u.*,i.scanned_sku AS misplaced_sku FROM units u
+    for row in db.execute("""SELECT u.*,i.scanned_sku AS misplaced_sku, (i.id IS NOT NULL AND i.scanned_sku IS NULL) AS label_unreadable FROM units u
              LEFT JOIN slot_issues i ON i.sector=u.sector AND i.slot=u.slot AND i.resolved_at IS NULL
              WHERE u.sector IS NOT NULL ORDER BY u.sector,u.slot"""):
         unit = dict(row)
+        if not unit["label_unreadable"]:
+            del unit["label_unreadable"]
         if unit["misplaced_sku"] is None:
             del unit["misplaced_sku"]
         stock.append(unit)
@@ -223,7 +267,7 @@ def choose_units(stock, order, *, allow_short=False):
     tasks = []
     for sku, qty in order.items():
         matching = [u for u in stock if u["sector"] and u["sku"] == sku]
-        available = [u for u in matching if not u.get("misplaced_sku")]
+        available = [u for u in matching if not (u.get("misplaced_sku") or u.get("label_unreadable"))]
         if len(matching) < qty and not allow_short:
             raise ValueError(f"{sku}: 주문 {qty}개, 가용 재고 {len(available)}개")
         for _ in range(min(qty, len(available))):
@@ -234,22 +278,23 @@ def choose_units(stock, order, *, allow_short=False):
     return tasks
 
 
-def pallet_units(db, day, destination="A"):
+def pallet_units(db, day, destination="A", cart_no=0):
     units = [
         dict(r)
         for r in db.execute(
             """SELECT u.id,u.sku,u.sector,u.slot,m.dest_slot AS pallet_slot
         FROM movements m JOIN units u ON u.id=m.unit WHERE m.ship_date=? AND m.action='ship'
-        AND COALESCE(m.scanned_cart,'A')=? ORDER BY m.dest_slot""",
-            (day, destination),
+        AND COALESCE(m.scanned_cart,'A')=? AND m.cart_no=? ORDER BY m.dest_slot""",
+            (day, destination, cart_no),
         )
     ]
     if units:
-        saved = db.execute("SELECT manifest,result FROM dispatches WHERE day=? AND route=?", (day, destination)).fetchone()
+        saved = db.execute("SELECT manifest,result FROM dispatches WHERE day=? AND route=? AND cart_no=?", (day, destination, cart_no)).fetchone()
         report = json.loads(saved["result"]) if saved else {}
         count = sum(json.loads(saved["manifest"]).values()) if saved else 4
         for unit in units:
             unit["cart_destination"] = destination
+            unit["cart_no"] = cart_no
             unit["packing_version"] = report.get("packing_version", 0)
             unit["packing_count"] = count
             unit["packing_order"] = json.loads(saved["manifest"]) if saved else None
@@ -270,6 +315,7 @@ def resolve_issue(db, sector, slot):
 
 
 def record_misplacements(db, day, issues, available):
+    catalog = product_catalog(db)
     slots = {(u["sector"], u["slot"]): u for u in available.values()}
     rejected = set()
     for issue in issues:
@@ -278,7 +324,7 @@ def record_misplacements(db, day, issues, available):
             not unit
             or unit["id"] in rejected
             or unit["sku"] != issue["expected_sku"]
-            or issue["scanned_sku"] not in CATALOG
+            or (issue["scanned_sku"] is not None and issue["scanned_sku"] not in catalog)
             or issue["scanned_sku"] == unit["sku"]
             or issue["robot"] not in ("R1", "R2")
         ):
@@ -338,41 +384,41 @@ def verify_receipts(receipts, tasks, staged, available, rejected, complete, plan
     return loaded
 
 
-def cart_record(db, day, destination="A"):
-    row = db.execute("SELECT result FROM dispatches WHERE day=? AND route=?", (day, destination)).fetchone()
+def cart_record(db, day, destination="A", cart_no=0):
+    row = db.execute("SELECT result FROM dispatches WHERE day=? AND route=? AND cart_no=?", (day, destination, cart_no)).fetchone()
     return json.loads(row[0]).get("cart", {}) if row else {}
 
 
 def parked_cart_snapshot(db, day, active_route):
     """같은 출고일에 다른 목적지로 적재한 카트의 마지막 위치와 화물을 복원한다."""
-    row = db.execute("SELECT route,result FROM dispatches WHERE day=? AND route<>?", (day, active_route)).fetchone()
+    row = db.execute("SELECT route,result,cart_no FROM dispatches WHERE day=? AND route<>? AND json_extract(result,'$.result') <> 'queued' ORDER BY rowid DESC LIMIT 1", (day, active_route)).fetchone()
     if not row:
         return None
     report = json.loads(row["result"])
-    units = pallet_units(db, day, row["route"])
+    units = pallet_units(db, day, row["route"], row["cart_no"])
     station = report.get("cart", {}).get("station")
     if station is None:
         station = "outbound" if report["result"] == "passed" else "P-01" if units else "empty_bay"
-    return {"station": station, "units": units}
+    return {"station": station, "units": units, "cart_no": row["cart_no"]}
 
 
-def dock_order(db, except_day=None, destination="A"):
+def dock_order(db, except_day=None, destination="A", cart_no=0):
     return db.execute(
-        """SELECT day,manifest FROM dispatches WHERE day IS NOT ? AND route=? AND
+        """SELECT day,manifest,cart_no FROM dispatches WHERE (day IS NOT ? OR cart_no<>?) AND route=? AND
            (json_extract(result,'$.cart.station')='P-01' OR
             (json_extract(result,'$.cart') IS NULL AND json_extract(result,'$.result')='partial'
              AND json_extract(result,'$.verified_packages')>0)) ORDER BY rowid LIMIT 1""",
-        (except_day, destination),
+        (except_day, cart_no, destination),
     ).fetchone()
 
 
-def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
+def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart_no=0):
     """검증한 팔레트와 오배치 칸을 기록하고, 재실행 시 같은 팔레트의 미충족 수량만 배정한다."""
     with db:
         if destination not in ("A", "B"):
             raise ValueError("주문 목적지는 A 또는 B여야 합니다.")
         db.execute("BEGIN IMMEDIATE")
-        previous = db.execute("SELECT manifest,result FROM dispatches WHERE day=? AND route=?", (day, destination)).fetchone()
+        previous = db.execute("SELECT manifest,result FROM dispatches WHERE day=? AND route=? AND cart_no=?", (day, destination, cart_no)).fetchone()
         if previous:
             if json.loads(previous["manifest"]) != order:
                 raise ValueError("이 날짜의 팔레트가 다른 수량으로 이미 출고되었습니다.")
@@ -380,13 +426,13 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
             last.setdefault("destination", destination)
             if last["result"] == "passed":
                 return {**last, "result": "already_dispatched"}
-        occupied = dock_order(db, day, destination)
+        occupied = dock_order(db, day, destination, cart_no)
         if occupied:
             raise ValueError(f"P-01에 {occupied[0]} 주문의 롤테이너가 있습니다. 해당 주문을 먼저 마치세요.")
         stock = snapshot(db)
-        staged = pallet_units(db, day, destination)
+        staged = pallet_units(db, day, destination, cart_no)
         version = staged[0]["packing_version"] if staged else packing_version(order)
-        plan = cage_plan(order, version)
+        plan = cage_plan(order, version, product_catalog(db))
         needed = Counter(order) - Counter(u["sku"] for u in staged)
         tasks = [] if park_only else choose_units(stock, needed, allow_short=True)
         legacy_docked = previous and (
@@ -396,22 +442,22 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
             return last if previous else {"result": "already_parked"}
         if tasks or legacy_docked:
             report, receipts = simulate(stock + staged, tasks)
-        elif previous:
+        elif previous and last["result"] != "queued":
             return last
         else:
             report, receipts = {"result": "needs_review", "misplacements": []}, []
-        available = {u["id"]: u for u in stock if not u.get("misplaced_sku")}
+        available = {u["id"]: u for u in stock if not (u.get("misplaced_sku") or u.get("label_unreadable"))}
         rejected = record_misplacements(db, day, report.get("misplacements", []), available)
         if report["result"] not in ("passed", "partial", "needs_review"):
             refusal = report.get("refused_load")
             if refusal:
-                db.execute("""INSERT INTO load_refusals(ship_date,destination,robot,unit,scanned_cart,reason,t_s)
-                           VALUES(?,?,?,?,?,?,?)""",
+                db.execute("""INSERT INTO load_refusals(ship_date,destination,robot,unit,scanned_cart,reason,t_s,expected_cart_id)
+                           VALUES(?,?,?,?,?,?,?,?)""",
                            (day, destination, report["failed_robot"], refusal["unit"], refusal["scanned"],
-                            report["result"], report["t_s"]))
+                            report["result"], report["t_s"], cart_label(destination, cart_no)))
             return report
         if report.get("destination", destination) != destination or any(
-            r.get("scanned_cart") != destination for r in receipts
+            r.get("scanned_cart") != cart_label(destination, cart_no) for r in receipts
         ):
             raise ValueError("주문 목적지와 롤테이너 QR 판독이 일치하지 않습니다.")
         loaded = verify_receipts(receipts, tasks, staged, available, rejected, report["result"] == "passed", plan)
@@ -419,8 +465,8 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
             u = available[r["unit"]]
             db.execute("UPDATE units SET sector=NULL, slot=NULL WHERE id=?", (u["id"],))
             db.execute(
-                """INSERT INTO movements(unit,action,origin,origin_slot,destination,dest_slot,ship_date,robot,scanned,scanned_sku,scanned_cart)
-                          VALUES(?,'ship',?,?,'P-01',?,?,?,?,?,?)""",
+                """INSERT INTO movements(unit,action,origin,origin_slot,destination,dest_slot,ship_date,robot,scanned,scanned_sku,scanned_cart,cart_no,scanned_cart_id)
+                          VALUES(?,'ship',?,?,'P-01',?,?,?,?,?,?,?,?)""",
                 (
                     u["id"],
                     u["sector"],
@@ -430,6 +476,8 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
                     r["robot"],
                     r["tag"],
                     r["scanned_sku"],
+                    destination,
+                    cart_no,
                     r["scanned_cart"],
                 ),
             )
@@ -457,7 +505,7 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
                 raise ValueError("P-01에서 대기 중인 주문에 빈 롤테이너가 중복 반입됐습니다.")
             cart["moves"] = [*previous_moves, *cart["moves"]]
         report.update(
-            destination=destination,
+            destination=destination, cart_id=cart_label(destination, cart_no),
             packing_version=version,
             result=("partial" if total else "needs_review") if outstanding else "passed",
             verified_packages=total,
@@ -466,9 +514,9 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
         if previous and last.get("jaw_contacts_n"):
             report["jaw_contacts_n"] = {**last["jaw_contacts_n"], **report.get("jaw_contacts_n", {})}
         db.execute(
-            """INSERT INTO dispatches(day,manifest,result,route) VALUES(?,?,?,?) ON CONFLICT(day,route)
+            """INSERT INTO dispatches(day,manifest,result,route,cart_no) VALUES(?,?,?,?,?) ON CONFLICT(day,route,cart_no)
                    DO UPDATE SET result=excluded.result""",
-            (day, json.dumps(order), json.dumps(report), destination),
+            (day, json.dumps(order), json.dumps(report), destination, cart_no),
         )
         if "batteries" in report:
             db.executemany("UPDATE robot_batteries SET percent=? WHERE robot=?",
@@ -476,42 +524,67 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A"):
         return report
 
 
-def run_orders(db, orders, simulate, on_result, *, include_deferred, by_destination=False):
-    """Process new orders first, then make one pass over previously deferred orders in FIFO order."""
+def numbered_carts(db, route, parts):
+    if len(parts) == 1:
+        return {0: parts[0]}
+    last = db.execute("SELECT COALESCE(MAX(cart_no),0) FROM dispatches WHERE route=?", (route,)).fetchone()[0]
+    return dict(enumerate(parts, last + 1))
+
+
+def run_orders(db, orders, simulate, on_result, *, include_deferred, by_destination=False,
+               numbered=False, cart_limit=32):
+    """Persist every part before the first pick, then service new carts before backorders."""
     if not by_destination:
         orders = {(day, "A"): order for day, order in orders.items()}
-    stored = {
-        (day, route): (json.loads(manifest), json.loads(result)["result"])
-        for day, route, manifest, result in db.execute("SELECT day,route,manifest,result FROM dispatches ORDER BY rowid")
-        if by_destination or route == "A"
-    }
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        stored = {(day, route, number): (json.loads(manifest), json.loads(result)["result"])
+                  for day, route, number, manifest, result in db.execute(
+                      "SELECT day,route,cart_no,manifest,result FROM dispatches ORDER BY rowid")
+                  if by_destination or route == "A"}
+        requests = {}
+        catalog = product_catalog(db)
+        for (day, route), order in orders.items():
+            previous = {key: value[0] for key, value in stored.items() if key[:2] == (day, route)}
+            if previous:
+                total = Counter()
+                for part in previous.values():
+                    total.update(part)
+                if total != order:
+                    raise ValueError(f"{day} {route}행: 등록한 주문 수량과 일치하지 않습니다.")
+                requests.update(previous)
+                continue
+            parts = split_carts(order, catalog, cart_limit)
+            for number, part in numbered_carts(db, route, parts).items():
+                requests[day, route, number] = part
+                db.execute("""INSERT INTO dispatches(day,route,cart_no,manifest,result)
+                           VALUES(?,?,?,?,?)""", (day, route, number, json.dumps(part), '{"result":"queued"}'))
+    queue = sorted(key for key in requests if key not in stored)
+    queue.extend(key for key, (_, state) in stored.items()
+                 if state == "queued" and (key in requests or include_deferred))
+    queue.extend(key for key, (_, state) in stored.items() if state != "queued" and
+                 (key in requests or (include_deferred and state in ("partial", "needs_review"))))
 
-    def execute(day, route, order, *, park_only=False):
-        callback = partial(simulate, day, route, order) if by_destination else partial(simulate, day, order)
-        return dispatch(db, day, order, callback, park_only=park_only, destination=route)
+    def execute(day, route, number, order, park_only=False):
+        if numbered:
+            callback = partial(simulate, day, route, number, order)
+        elif by_destination:
+            callback = partial(simulate, day, route, order)
+        else:
+            callback = partial(simulate, day, order)
+        return dispatch(db, day, order, callback, park_only=park_only, destination=route, cart_no=number)
 
-    for key, order in orders.items():
-        if key in stored and stored[key][0] != order:
-            raise ValueError(f"{key[0]} {key[1]}행: 등록한 주문 수량과 일치하지 않습니다.")
-    queue = sorted(key for key in orders if key not in stored)
-    queue.extend(
-        key for key, (_, status) in stored.items()
-        if key in orders or (include_deferred and status in ("partial", "needs_review"))
-    )
     completed = True
     for key in queue:
-        day, route = key
-        # Older databases may have a partly loaded cage physically parked at P-01.
-        parked = None if stored.get(key, (None, None))[1] == "passed" else dock_order(db, day, route)
+        day, route, number = key
+        parked = None if stored.get(key, (None, None))[1] == "passed" else dock_order(db, day, route, number)
         if parked:
-            old_day, manifest = parked
-            old_order = json.loads(manifest)
-            cleared = execute(old_day, route, old_order, park_only=True)
-            on_result(old_day, cleared)
-            if dock_order(db, day, route):
+            old_day, manifest, old_number = parked
+            on_result(old_day, execute(old_day, route, old_number, json.loads(manifest), True))
+            if dock_order(db, day, route, number):
                 return False
-        order = orders[key] if key in orders else stored[key][0]
-        report = execute(day, route, order)
+        order = requests[key] if key in requests else stored[key][0]
+        report = execute(day, route, number, order)
         on_result(day, report)
         if report["result"] not in ("passed", "already_dispatched"):
             completed = False
@@ -528,7 +601,7 @@ def write_report(db, path):
     events = list(db.execute("SELECT m.*,u.sku FROM movements m JOIN units u ON u.id=m.unit ORDER BY seq DESC"))
     issues = list(db.execute("SELECT * FROM slot_issues ORDER BY id DESC"))
     deferred = db.execute("SELECT * FROM deferred_picks ORDER BY queue_seq,sku").fetchall()
-    waiting_orders = {(r["ship_date"], r["destination"]) for r in deferred}
+    waiting_orders = {(r["ship_date"], r["destination"], r["cart_no"]) for r in deferred}
     blocks = []
     for code, sector in SECTORS.items():
         units = {u["slot"]: u for u in stock if u["sector"] == code}
@@ -536,6 +609,8 @@ def write_report(db, path):
         for n in range(1, CAPACITY + 1):
             u = units.get(n)
             desc = f"{escape(u['sku'])} <small>#{u['id']}</small>" if u else "비어 있음"
+            if u and u.get("label_unreadable"):
+                desc += " · <strong>품목 확인 필요</strong>"
             if u and u.get("misplaced_sku"):
                 desc += f" · <strong>오배치</strong> (판독 {escape(u['misplaced_sku'])})"
             slots.append(f"<li><small>{n}번 칸</small> {desc}</li>")
@@ -544,14 +619,14 @@ def write_report(db, path):
             if code not in (e["origin"], e["destination"]):
                 continue
             action = {"put": "입고", "move": "이동", "ship": "출고"}[e["action"]]
-            if e["action"] == "ship" and (e["ship_date"], e["scanned_cart"] or "A") in waiting_orders:
+            if e["action"] == "ship" and (e["ship_date"], e["scanned_cart"] or "A", e["cart_no"]) in waiting_orders:
                 action = "카트 적재 · 출고 대기"
             origin = f"{e['origin']} / {e['origin_slot']}" if e["origin"] else "입고장"
             dest = f"{e['destination']} / {e['dest_slot']}"
             checked = f" · {e['ship_date']} {e['robot']} 판독 {e['scanned']}" if e["scanned"] else ""
             if e["action"] == "ship":
                 checked += f" · 상자 라벨 {e['scanned_sku']}" if e["scanned_sku"] else " · 품목 판독 기록 없음"
-                checked += f" · 카트 QR {e['scanned_cart']}행" if e["scanned_cart"] else " · 카트 QR 기록 없음"
+                checked += f" · 카트 QR {e['scanned_cart_id'] or e['scanned_cart']}행" if e["scanned_cart"] else " · 카트 QR 기록 없음"
             lines.append(
                 f"<p><b>{action} · {escape(e['sku'])} #{e['unit']}</b><br>{escape(origin)} → {escape(dest)}"
                 f"{escape(checked)}<br><small>{escape(e['at_utc'])}</small></p>"
@@ -562,7 +637,7 @@ def write_report(db, path):
                 state = f"해제 {issue['resolved_at']}" if issue["resolved_at"] else "피킹 보류"
                 audits.append(
                     f"<p>{issue['slot']}번 칸 · {escape(state)}<br>"
-                    f"주문 {escape(issue['expected_sku'])} · 판독 {escape(issue['scanned_sku'])}<br>"
+                    f"주문 {escape(issue['expected_sku'])} · 판독 {escape(issue['scanned_sku'] or '판독 불가 · 확인 필요')}<br>"
                     f"<small>{escape(issue['robot'])} · 출고일 {escape(issue['ship_date'])} · "
                     f"발견 {escape(issue['detected_at'])}</small></p>"
                 )
@@ -587,7 +662,7 @@ def write_report(db, path):
         )
     cart_rows = []
     station_names = {"empty_bay": "빈 카트 대기장", "P-01": "적재장 P-01", "holding": "주문별 보관 인계장", "outbound": "출고장"}
-    for day, route, payload in db.execute("SELECT day,route,result FROM dispatches ORDER BY day,route"):
+    for day, route, number, payload in db.execute("SELECT day,route,cart_no,result FROM dispatches ORDER BY day,route,cart_no"):
         cart = json.loads(payload).get("cart")
         if cart:
             moves = " · ".join(
@@ -596,7 +671,7 @@ def write_report(db, path):
             )
             doors = "양쪽 잠김" if cart.get("doors_locked") else "기록 없음" if "doors_locked" not in cart else "미잠금"
             cart_rows.append(
-                f"<tr><th>{escape(day)} · {route}행</th><td>{station_names[cart['station']]}</td><td>{doors}</td><td>{moves}</td></tr>"
+                f"<tr><th>{escape(day)} · {cart_label(route, number)}행</th><td>{station_names[cart['station']]}</td><td>{doors}</td><td>{moves}</td></tr>"
             )
     cart_table = (
         (
@@ -608,7 +683,7 @@ def write_report(db, path):
         else ""
     )
     shortages = "".join(
-        f"<tr><td>{escape(r['ship_date'])} · {r['destination']}행</td><td>{escape(r['sku'])}</td><td>{r['requested']}</td>"
+        f"<tr><td>{escape(r['ship_date'])} · {cart_label(r['destination'], r['cart_no'])}행</td><td>{escape(r['sku'])}</td><td>{r['requested']}</td>"
         f"<td>{r['picked']}</td><td>{r['missing']}</td></tr>"
         for r in deferred
     )
@@ -645,11 +720,13 @@ def main():
         sub.add_argument("sector", type=canonical, choices=SECTORS)
         if command == "move":
             sub.add_argument("destination", type=canonical, choices=SECTORS)
-        sub.add_argument("sku", choices=CATALOG)
+        sub.add_argument("sku")
         sub.add_argument("qty", type=int)
+    subs.add_parser("register").add_argument("spec", type=Path)
+    subs.add_parser("catalog")
     listing = subs.add_parser("list")
     listing.add_argument("--sector", type=canonical, choices=SECTORS)
-    listing.add_argument("--sku", choices=CATALOG)
+    listing.add_argument("--sku")
     issues = subs.add_parser("issues", help="칸별 오배치 판독 이력 조회")
     issues.add_argument("--open", action="store_true", help="미해결 건만 보기")
     resolve = subs.add_parser("resolve", help="현장 정정 후 해당 칸의 피킹 보류 해제")
@@ -666,6 +743,16 @@ def main():
         with closing(connect(args.db, create=args.cmd == "init")) as db, db:
             if args.cmd == "init":
                 setup(db, args.demo)
+            elif args.cmd == "register":
+                db.execute("BEGIN IMMEDIATE")
+                spec = json.loads(args.spec.read_text(encoding="utf-8-sig"))
+                register_product(db, spec)
+                print(spec["sku"])
+                return
+            elif args.cmd == "catalog":
+                for sku, item in product_catalog(db).items():
+                    print(sku, item)
+                return
             elif args.cmd in ("put", "move"):
                 db.execute("BEGIN IMMEDIATE")
                 if args.cmd == "put":
@@ -680,20 +767,22 @@ def main():
                 db.execute("BEGIN")
             if args.cmd == "refusals":
                 for row in db.execute("SELECT * FROM load_refusals ORDER BY id"):
-                    print(json.dumps(dict(row), ensure_ascii=False))
+                    event = dict(row)
+                    event["expected_cart_id"] = event["expected_cart_id"] or "기록 없음"
+                    print(json.dumps(event, ensure_ascii=False))
                 return
             if args.cmd == "deferred":
                 for row in db.execute("SELECT * FROM deferred_picks ORDER BY queue_seq,sku"):
                     print(json.dumps(dict(row), ensure_ascii=False))
                 return
             if args.cmd == "cart":
-                for day, route, payload in db.execute(
-                    "SELECT day,route,result FROM dispatches WHERE ? IS NULL OR day=? ORDER BY day,route",
+                for day, route, number, payload in db.execute(
+                    "SELECT day,route,cart_no,result FROM dispatches WHERE ? IS NULL OR day=? ORDER BY day,route,cart_no",
                     (args.day, args.day),
                 ):
                     cart = json.loads(payload).get("cart")
                     if cart:
-                        print(json.dumps({"day": day, "destination": route, **cart}, ensure_ascii=False))
+                        print(json.dumps({"day": day, "destination": route, "cart_id": cart_label(route, number), **cart}, ensure_ascii=False))
                 return
             if args.cmd == "issues":
                 for row in db.execute(
@@ -732,7 +821,7 @@ def main():
                             continue
                     contents = ", ".join(
                         f"{u['slot']}: {u['sku']} (#{u['id']})"
-                        + (f" [오배치 · 판독 {u['misplaced_sku']}]" if u.get("misplaced_sku") else "")
+                        + (f" [오배치 · 판독 {u['misplaced_sku']}]" if u.get("misplaced_sku") else " [품목 확인 필요]" if u.get("label_unreadable") else "")
                         for u in matches
                     )
                     print(sector, f"[랙 {address.rack}]", contents or "빈 섹터")

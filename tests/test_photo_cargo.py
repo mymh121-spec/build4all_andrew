@@ -68,7 +68,17 @@ CHECK = """
     uniform();upload("front",await jpeg(canvas));await ready("front");
     assert(!current && $("save").disabled && shots.front.error,"stale export after bad photo");
     assert(document.documentElement.scrollWidth<=innerWidth,"horizontal overflow");
-    out.textContent=JSON.stringify({xml});out.dataset.ok="yes";
+    canvas.width=320;canvas.height=240;
+    ctx.fillStyle="white";ctx.fillRect(0,0,320,240);ctx.fillStyle="navy";ctx.fillRect(54,70,200,100);
+    await readShot("front",canvas.toDataURL());field("shape","box");field("depthMode","manual");
+    field("depth","17");field("height","6");field("mass",".21");
+    field("skuCode","TEA_BOX");field("skuMarker","7");field("skuLoad",".24");
+    HTMLAnchorElement.prototype.click=function(){
+      assert(this.download==="TEA_BOX.json","SKU filename");
+      download=fetch(this.href).then(r=>r.json());
+    };
+    download=null;$("skuSave").click();assert(download,$("skuMsg").textContent);
+    out.textContent=JSON.stringify({xml,spec:await download});out.dataset.ok="yes";
   } catch(e) { out.textContent=String(e);out.dataset.ok="no"; }
 })();
 </script>
@@ -85,6 +95,7 @@ class PhotoCargoTest(unittest.TestCase):
         from html import unescape
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
+            shutil.copy(ROOT / "docs/sku.js", folder)
             page = folder / "photo-test.html"
             template = (ROOT / "docs/photo-cargo.html").read_text(encoding="utf-8")
             page.write_text(template.replace("</body></html>", CHECK + "</body></html>"), encoding="utf-8")
@@ -100,7 +111,10 @@ class PhotoCargoTest(unittest.TestCase):
                                        proc.stdout.decode("utf-8"), re.DOTALL)
                     self.assertIsNotNone(result, "browser did not finish the photo workflow")
                     self.assertEqual(result[1], "yes", result[2])
-                    xml = json.loads(unescape(result[2]))["xml"]
+                    exported = json.loads(unescape(result[2]))
+                    xml = exported["xml"]
+                    expected = json.loads((ROOT / "examples/cargo/TEA_BOX.json").read_text(encoding="utf8"))
+                    self.assertEqual(exported["spec"], expected)
             cargo = folder / "photo-cargo.xml"
             self.assertIsNotNone(xml, "no exported cargo to simulate")
             cargo.write_text(xml, encoding="utf-8")

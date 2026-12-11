@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,7 +55,7 @@ class CartRouteTest(unittest.TestCase):
                             self.assertEqual(reader.read(camera.render()), route)
                     pose[:2] = (8.6, -3.5 if robot == "R1" else 3.5)
 
-    def check_refusal(self, expected, obscure, unbrake=False):
+    def check_refusal(self, expected, obscure, unbrake=False, cart_no=0):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / "stock.sqlite3"
@@ -67,7 +68,7 @@ class CartRouteTest(unittest.TestCase):
         reads = []
 
         def simulate(stock, tasks):
-            m = build_fleet(stock, cart_at_dock=True, cart_destination="A")
+            m = build_fleet(stock, cart_at_dock=True, cart_destination="A", cart_no=2 if cart_no else 0)
             data = mujoco.MjData(m)
             def observed(robot, frame, route):
                 reads.append(route)
@@ -76,15 +77,15 @@ class CartRouteTest(unittest.TestCase):
                 if unbrake:
                     data.eq_active[m.equality("cart_brake_P-01").id] = 0
             return run(m, data, tasks, 450, on_log=lambda _: None, on_cart_scan=observed,
-                       stock=stock, order={"PARTS": 1}, destination=expected)
+                       stock=stock, order={"PARTS": 1}, destination=expected, cart_no=cart_no)
 
-        report = dispatch(db, "2027-03-03", {"PARTS": 1}, simulate, destination=expected)
+        report = dispatch(db, "2027-03-03", {"PARTS": 1}, simulate, destination=expected, cart_no=cart_no)
         reason = "cart_brake_unsecured" if unbrake else "cart_qr_unreadable" if obscure else "cart_destination_mismatch"
         self.assertEqual(report["result"], reason, report)
         with closing(connect(path)) as reopened:
-            refusal = reopened.execute("SELECT destination,reason,scanned_cart FROM load_refusals").fetchone()
-            self.assertEqual(tuple(refusal), (expected, reason, reads[-1]))
-        self.assertEqual(reads, ["A", None] if obscure else ["A"])
+            refusal = reopened.execute("SELECT destination,reason,scanned_cart,expected_cart_id FROM load_refusals").fetchone()
+            self.assertEqual(tuple(refusal), (expected, reason, reads[-1], report["refused_load"]["expected"]))
+        self.assertEqual(reads, ["A", None] if obscure else ["A-02" if cart_no else "A"])
         self.assertTrue(report["refused_load"]["grip_engaged"])
         self.assertEqual(report["verified_packages"], 0)
         self.assertEqual(snapshot(db), before)
@@ -92,6 +93,9 @@ class CartRouteTest(unittest.TestCase):
 
     def test_wrong_cart_keeps_grip_and_stock(self):
         self.check_refusal("B", False)
+
+    def test_other_number_on_same_route_keeps_grip_and_stock(self):
+        self.check_refusal("A", False, cart_no=1)
 
     def test_obscured_after_alignment_keeps_grip_and_stock(self):
         self.check_refusal("A", True)
@@ -134,6 +138,24 @@ class CartRouteTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "QR"):
                     dispatch(db, "2027-03-04", {"SUPPLIES": 1}, mismatch, destination="A")
                 self.assertEqual(snapshot(db), before)
+
+    def test_legacy_refusal_keeps_unknown_expected_cart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "version11.sqlite3"
+            with closing(sqlite3.connect(path)) as old, old:
+                setup(old, True)
+                old.execute("ALTER TABLE load_refusals DROP COLUMN expected_cart_id")
+                old.execute("""INSERT INTO load_refusals(ship_date,destination,robot,unit,scanned_cart,reason,t_s)
+                            VALUES('2027-03-03','A','R1',1,'A-02','cart_destination_mismatch',12)""")
+                old.execute("PRAGMA user_version=11")
+            cli = Path(__file__).resolve().parents[1] / "twin/sector_stock.py"
+            output = subprocess.check_output([sys.executable, "-X", "utf8", str(cli),
+                                              "--db", str(path), "refusals"], encoding="utf8")
+            row = json.loads(output)
+            self.assertEqual((row["expected_cart_id"], row["scanned_cart"]), ("기록 없음", "A-02"))
+            with closing(connect(path)) as upgraded:
+                self.assertIsNone(upgraded.execute("SELECT expected_cart_id FROM load_refusals").fetchone()[0])
+                self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 12)
 
     def test_existing_shipments_default_to_a_without_fabricated_qr(self):
         with tempfile.TemporaryDirectory() as tmp:

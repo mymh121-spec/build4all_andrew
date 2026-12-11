@@ -1,6 +1,7 @@
 """두 궤도 로봇, 온보드 카메라, 4개 라인과 실물 단위 재고를 하나의 MuJoCo 장면으로 조립한다."""
 
 import math
+import re
 from collections import Counter
 import xml.etree.ElementTree as ET
 
@@ -10,7 +11,7 @@ import numpy as np
 from aisle_layout import AISLE_Y, warehouse_racks
 from build_scene import WORLD_XML, _wheels, load_upper_body
 from l_cart import CART_OFFSETS, DOCK, ROBOT_PIN_X, STATIONS, add_cart
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version
+from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version, item_codes, BUILTIN_MARKERS, cart_label
 from pallet_order import add_grip
 from roll_handling import add_chocks, add_jaws, add_tray, add_roll
 from sector_stock import LEVEL_HEIGHTS, SECTORS
@@ -26,7 +27,7 @@ MAST_TRAVEL = 2.10
 REACH_TRAVEL = 1.10
 MARKERS = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 ITEM_MARKERS = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_50)
-ITEM_CODES = {0: "PARTS", 1: "SUPPLIES", 2: "LONG_BOX", 3: "ROLL_TRAY", 4: "BARE_ROLL"}
+ITEM_CODES = BUILTIN_MARKERS
 
 
 def sector_xy(code):
@@ -71,7 +72,10 @@ class CartQRReader:
             if not value:
                 value, corners, _ = self.detector.detectAndDecode(view)
             if value and corners is not None and cv2.contourArea(corners[0]) >= 0.03 * view.size:
-                return {"CART:A": "A", "CART:B": "B"}.get(value)
+                prefix, _, label = value.partition(":")
+                if prefix == "CART" and (label in CART_OFFSETS or re.fullmatch(r"[AB]-[0-9]{2,}", label)):
+                    return label
+                return None
         return None
 
 
@@ -206,13 +210,13 @@ def robot(home, jaws=False):
     return s
 
 
-def packed_poses(units):
+def packed_poses(units, catalog=CATALOG):
     if not units:
         return {}
     saved = units[0]
     plan = cage_plan(saved.get("packing_order") or {"PARTS": saved.get("packing_count", 4)},
-                     saved.get("packing_version", 0))
-    heights = {u["pallet_slot"]: CATALOG[u["sku"]].height for u in units}
+                     saved.get("packing_version", 0), catalog)
+    heights = {u["pallet_slot"]: catalog[u["sku"]].height for u in units}
     result = {}
     for u in units:
         slot = plan[u["pallet_slot"] - 1]
@@ -223,15 +227,16 @@ def packed_poses(units):
 
 
 def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, cart_station=None,
-                cart_destination="A", parked_cart=None, order=None):
+                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0):
     if cart_destination not in CART_OFFSETS:
         raise ValueError("롤테이너 목적지는 A 또는 B여야 합니다.")
     levels = [h for h in LEVEL_HEIGHTS if h + TAG_ABOVE_DECK + 0.131 <= rack_height]
     if not levels:
         raise ValueError("선반 높이가 1단 명패의 상단(0.631 m)보다 낮습니다.")
     for u in stock:
-        if u.get("pallet_slot") and u.get("cart_destination", cart_destination) != cart_destination:
-            raise ValueError("보관 중인 주문은 다른 목적지의 롤테이너로 복원할 수 없습니다.")
+        if u.get("pallet_slot") and (u.get("cart_destination", cart_destination) != cart_destination
+                                     or u.get("cart_no", 0) != cart_no):
+            raise ValueError("보관 중인 주문은 다른 목적지나 번호의 롤테이너로 복원할 수 없습니다.")
         if u["sector"] and SECTORS[u["sector"]].level > len(levels):
             raise ValueError(f"{u['sector']}: 이 랙 높이에 해당 단을 설치할 수 없습니다.")
     xml = ET.fromstring(
@@ -269,7 +274,8 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
                   vertex="-.27 0 -.27 .27 0 -.27 .27 0 .27 -.27 0 .27 0 .002 0",
                   texcoord="0 0 1 0 1 1 0 1 .5 .5", face="0 1 2 0 2 3 1 0 4 2 1 4 3 2 4 0 3 4")
     for route in CART_OFFSETS:
-        qr = cv2.QRCodeEncoder_create().encode("CART:" + route)
+        number = cart_no if route == cart_destination else (parked_cart or {}).get("cart_no", 0)
+        qr = cv2.QRCodeEncoder_create().encode("CART:" + cart_label(route, number))
         qr = cv2.copyMakeBorder(qr, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=255)
         pixels = cv2.resize(qr, None, fx=10, fy=10, interpolation=cv2.INTER_NEAREST)
         fn = f"cart_{route}.png"
@@ -288,7 +294,7 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
         texcoord="0 0 1 0 1 1 0 1 .5 .5",
         face="0 1 2 0 2 3 1 0 4 2 1 4 3 2 4 0 3 4",
     )
-    for marker, sku in ITEM_CODES.items():
+    for marker, sku in item_codes(catalog).items():
         label = np.full((256, 256), 255, np.uint8)
         label[14:210, 30:226] = cv2.aruco.generateImageMarker(ITEM_MARKERS, marker, 196)
         width = cv2.getTextSize(sku, cv2.FONT_HERSHEY_SIMPLEX, 0.95, 2)[0][0]
@@ -364,22 +370,22 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
         if manifest and manifest.get("BARE_ROLL"):
             cart_body = s.body("roll_cage" if active else "parked_roll_cage")
             s.geom("pallet_deck" if active else "parked_pallet_deck").condim = 6
-            for i, slot in enumerate(cage_plan(manifest, packing_version(manifest))):
+            for i, slot in enumerate(cage_plan(manifest, saved.get('packing_version', packing_version(manifest)), catalog)):
                 if slot.sku == "BARE_ROLL":
                     prefix = "cart_cradle_" if active else "parked_cradle_"
                     add_chocks(cart_body, slot.x, slot.y, LEVEL_HEIGHTS[0], along_y=True, prefix=f"{prefix}{i}_")
     box = mujoco.mjtGeom.mjGEOM_BOX
     locations = {u["id"]: (u["sector"], u["slot"]) for u in stock if u["sector"]}
-    poses = packed_poses([u for u in stock if u.get("pallet_slot")])
+    poses = packed_poses([u for u in stock if u.get("pallet_slot")], catalog)
     parked_units = (parked_cart or {}).get("units", [])
-    parked_poses = packed_poses(parked_units)
+    parked_poses = packed_poses(parked_units, catalog)
     if swap_units is not None:
         a, b = swap_units
         if a == b or a not in locations or b not in locations:
             raise ValueError("--swap-units에는 재고에 있는 서로 다른 상자 번호 두 개가 필요합니다.")
         locations[a], locations[b] = locations[b], locations[a]
     for u in [*stock, *parked_units]:
-        item = CATALOG[u["sku"]]
+        item = catalog[u["sku"]]
         parked = u["id"] in parked_poses
         parent = s.body("parked_roll_cage") if parked else s.worldbody
         name = ("parked_unit" if parked else "unit") + str(u["id"])

@@ -11,16 +11,16 @@ label{font-weight:650}input[type=date]{margin-left:8px;max-width:100%}#days{disp
 .stack{background:#eaf0e7;padding:16px;border-radius:8px;margin:16px 0 8px}.layer{display:grid;grid-template-columns:26px 1fr 1fr;gap:5px;align-items:center;margin:4px 0}.layer small{font-size:12px}.cell{border:1px dashed #95a99e;color:#667a70;text-align:center;padding:5px 2px;font-size:14px;border-radius:3px}.PARTS,.SUPPLIES{font-weight:650;border:1px solid #608ca0;background:#bed9e5;color:#113743}.SUPPLIES{border-color:#bb824f;background:#efd1ad;color:#4d3016}.wood{height:9px;margin-left:31px;background:#99724e}.status{margin:14px 0;min-height:24px}.error{color:#933a20}
 .primary{background:#126552;color:white;border:0;font-weight:650;padding:10px 14px}.primary:disabled{background:#d0d9d2;color:#43574b;cursor:default}code{display:block;padding:12px;background:#e6ede5;overflow-wrap:anywhere;border-radius:6px;font-size:13px;margin-top:6px}
 @media(max-width:650px){main{padding:24px 14px}.grid{grid-template-columns:1fr}.card{padding:16px}}
-</style></head><body><main>
+</style><script src="sku.js"></script></head><body><main>
 <h1>출고 주문표</h1><p class="intro">출고일과 P-01에서 적재할 품목별 수량을 정하세요.</p>
-<div class="grid"><section class="card"><label>출고일 <input id="day" type="date" value="2027-03-03"></label><div id="days" aria-label="등록한 출고일"></div>
+<div class="grid"><section class="card"><label>출고일 <input id="day" type="date" value="2027-03-03"></label><button type="button" id="loadExamples">예제 주문 불러오기</button><div id="days" aria-label="등록한 출고일"></div>
 <label id="routeLabel">롤테이너 목적지 <select id="route"><option>A</option><option>B</option></select></label>
 <div class="sku"><label for="parts"><i></i>부품 상자<small>PARTS · 240 g</small></label><input id="parts" type="number" min="0" max="3" step="1"></div>
 <div class="sku"><label for="supplies"><i class="orange"></i>소모품 상자<small>SUPPLIES · 160 g</small></label><input id="supplies" type="number" min="0" max="3" step="1"></div>
 <div id="fleetCargo">
 <div class="sku"><label for="longBox">긴 상자<small>LONG_BOX · 280 g</small></label><input id="longBox" type="number" min="0" max="32" step="1"></div>
 <div class="sku"><label for="rollTray">홈 트레이에 담은 원통<small>ROLL_TRAY · 220 g</small></label><input id="rollTray" type="number" min="0" max="32" step="1"></div>
-<div class="sku"><label for="bareRoll">맨원통<small>BARE_ROLL · 110 g</small></label><input id="bareRoll" type="number" min="0" max="32" step="1"></div></div>
+<div class="sku"><label for="bareRoll">맨원통<small>BARE_ROLL · 110 g</small></label><input id="bareRoll" type="number" min="0" max="32" step="1"></div><label>사용자 품목 JSON 불러오기 <input id="importSku" type="file" accept=".json,application/json"></label><p id="importMsg" role="status"></p></div>
 <small>날짜와 목적지별로 수량을 입력하세요. 모든 수량을 0으로 바꾸면 선택한 주문이 빠집니다.</small></section>
 <section class="card"><h2>P-01 적재 계획</h2><div id="plan" class="stack" aria-label="주문 수량에 따른 적재 예상도"></div>
 <small>원통과 원통 트레이는 바닥에 한 단으로 놓습니다. 혼합 주문에서 상자는 같은 규격끼리 두 단까지 쌓습니다.</small>
@@ -31,36 +31,97 @@ label{font-weight:650}input[type=date]{margin-left:8px;max-width:100%}#days{disp
 </main><script>
 "use strict";
 const $=id=>document.getElementById(id);
-const fleetOrders=new Map([["2027-03-03 A",[2,2]],["2027-03-04 B",[1,1]]]);
-const singleOrders=new Map([["2027-03-03 A",[2,2]],["2027-03-04 A",[1,1]]]);
+const fleetOrders=new Map(), singleOrders=new Map();
 let dates=fleetOrders;
 const inputs=["parts","supplies","longBox","rollTray","bareRoll"].map($);
 const codes=["PARTS","SUPPLIES","LONG_BOX","ROLL_TRAY","BARE_ROLL"], names=["부품","소모품","긴 상자","원통 트레이","맨원통"];
 const grams=[240,160,280,220,110], lengths=[160,160,220,220,210], widths=[130,130,120,160,180];
+const stackable=[true,true,true,false,false], customSpecs=new Map();
+function skuOrder(){
+  const length = k => k === 4 ? 160 : lengths[k];
+  return codes.map((_, k) => k).sort((a,b) => length(b)-length(a) || (codes[a] < codes[b] ? -1 : codes[a] > codes[b] ? 1 : 0));
+}
+function addSku(raw){
+  const spec = validateBoxSku(raw);
+  const old = customSpecs.get(spec.sku);
+  if(old && Object.keys(old).every(k => old[k] === spec[k])) return;
+  if(old || Array.from(customSpecs.values()).some(p => p.marker === spec.marker))
+    throw Error("품목 코드 또는 마커가 중복됩니다.");
+
+  const input = document.createElement("input");
+  input.type = "number";
+  input.min = 0;
+  input.step = 1;
+  input.value = 0;
+  input.id = "qty_" + spec.sku;
+  const label = document.createElement("label");
+  label.textContent = spec.sku+" · "+Math.round(spec.mass_kg*1000)+" g";
+  label.htmlFor = input.id;
+  const row = document.createElement("div");
+  row.className = "sku";
+  row.append(label,input);
+  $("fleetCargo").append(row);
+
+  codes.push(spec.sku);
+  names.push(spec.sku);
+  grams.push(spec.mass_kg * 1000);
+  lengths.push(spec.length_m * 1000);
+  widths.push(spec.width_m * 1000);
+  stackable.push(spec.top_load_kg >= spec.mass_kg);
+  customSpecs.set(spec.sku,spec);
+  inputs.push(input);
+  input.oninput = inputs[0].oninput;
+  select($("day").value);
+}
+$("importSku").onchange = async event => {
+  const file = event.target.files[0];
+  if(!file) return;
+  try {
+    const spec = JSON.parse(await file.text());
+    addSku(spec);
+    $("importMsg").textContent = spec.sku + " 추가됨";
+  } catch(error){
+    $("importMsg").textContent = error.message;
+  }
+};
 function mixedRows(q){
-  const rows=[[]];let used=0;
-  for(const k of [2,3,4,0,1]){
+  const rows=[[]],used=[0];
+  for(const k of skuOrder()){
     let left=q[k]||0;
     while(left>0){
-      const stack=Math.min(left,k<3?2:1);
-      if(used&&used+20+widths[k]>620){rows.push([]);used=0;}
-      used+=(used?20:0)+widths[k];
-      rows[rows.length-1].push({k,stack});left-=stack;
+      const stack=Math.min(left,stackable[k]?2:1);
+      let i=used.findIndex(w=>!w||w+20+widths[k]<=620.000001);
+      if(i<0){i=rows.length;rows.push([]);used.push(0);}
+      used[i]+=(used[i]?20:0)+widths[k];
+      rows[i].push({k,stack});left-=stack;
     }
   }
   return rows;
 }
-function limit(){return $("mode").value==="fleet"?32:3;}
-function capacity(){return $("mode").value==="fleet"?32:6;}
+function limit(){return $("mode").value==="fleet"?999:3;}
 function invalid(q) {
-  if(q.some(n=>!Number.isInteger(n)||n<0||n>limit())||q.reduce((a,b)=>a+b,0)>capacity())return true;
-  if(!q.slice(2).some(Boolean))return false;
-  const rows=mixedRows(q);
-  return rows.reduce((n,row)=>n+Math.max(...row.map(c=>lengths[c.k])),20*(rows.length-1))>730;
+  if(q.some(n=>!Number.isInteger(n)||n<0||n>limit()))return true;
+  return $("mode").value!=="fleet" && (q.slice(2).some(Boolean)||q.reduce((a,b)=>a+b,0)>6);
 }
-function drawPlan(parts,fleet){
-  const plan=$("plan");
-  plan.replaceChildren();
+function fits(q){
+  if(q.reduce((a,b)=>a+b,0)>32)return false;
+  if(!q.slice(2).some(Boolean))return true;
+  const rows=mixedRows(q);
+  return rows.reduce((n,row)=>n+Math.max(...row.map(c=>lengths[c.k])),20*(rows.length-1))<=730.000001;
+}
+function split(q){
+  if(fits(q))return [q];
+  const carts=[];
+  for(const k of skuOrder()){
+    for(let i=0;i<(q[k]||0);i++){
+      let placed=false;
+      for(const c of carts){c[k]++;if(fits(c)){placed=true;break}c[k]--}
+      if(!placed){const c=codes.map(()=>0);c[k]=1;carts.push(c)}
+    }
+  }
+  return carts;
+}
+function drawPlan(parts,fleet,plan){
   if(!parts.length){plan.textContent="적재할 상자 없음";return;}
   if(fleet&&parts.some(k=>k>=2)){
     for(const [i,row] of mixedRows(codes.map((_,k)=>parts.filter(n=>n===k).length)).entries()){
@@ -107,7 +168,12 @@ function draw() {
   $("fleetCargo").hidden=!fleet;
   $("stockHint").textContent=fleet?"주문표의 신규 주문을 먼저 처리합니다. 재고가 부족하면 모은 상자는 보관하고, SQLite의 후순위 목록에서 부족분만 다시 찾습니다.":"각 품목 3개로 시작해 고정 팔레트에 적재합니다."
   if(!bad) q.forEach((n,i)=>{for(let j=0;j<n;j++)parts.push(i);});
-  drawPlan(parts,fleet);
+  const plan=$("plan");plan.replaceChildren();
+  const carts=fleet && !bad && total?split(q):[q];
+  carts.forEach((cart,i)=>{
+    if(carts.length>1){const h=document.createElement("strong");h.textContent=$("route").value+"행 · "+(i+1)+"번째 카트";plan.append(h)}
+    const part=carts.length===1?parts:cart.flatMap((qty,k)=>Array(qty).fill(k));drawPlan(part,fleet,plan);
+  });
   $("days").replaceChildren();
   for(const key of Array.from(dates.keys()).sort()) {
     const [date,route]=key.split(" ");
@@ -117,7 +183,7 @@ function draw() {
   const invalidDay=Array.from(dates).find(([,value])=>invalid(value));
   let status=!day?"출고일을 선택하세요.":bad?"수량, 화물 치수 또는 적층 제한을 초과했습니다.":
              invalidDay?invalidDay[0]+"의 수량을 수정하세요.":total===0?"선택한 날짜에 출고할 품목을 입력하세요.":
-             "총 "+total+"개 · 화물 질량 "+q.reduce((sum,n,k)=>sum+n*grams[k],0)+" g";
+             "총 "+total+"개 · "+(fleet?carts.length+"대 · ":"")+"화물 질량 "+q.reduce((sum,n,k)=>sum+n*grams[k],0)+" g";
   $("status").textContent=status;$("status").className="status"+(bad||invalidDay?" error":"");
   $("save").disabled=!day||bad||!!invalidDay||!total;
   $("command").textContent=day?"python twin/run_warehouse.py --pick-orders shipping-orders.json"+(fleet?" --stock-db warehouse.sqlite3":" --ship-date "+day)+" --viewer":"";
@@ -127,6 +193,12 @@ for(const input of inputs)input.oninput=()=>{
   const key=day+" "+$("route").value;
   if(day){if(q.every(n=>n===0))dates.delete(key);else dates.set(key,q);}
   draw();
+};
+$("loadExamples").onclick=()=>{
+  const secondRoute=dates===fleetOrders?"B":"A";
+  const examples=[["2027-03-03 A",[2,2]],["2027-03-04 "+secondRoute,[1,1]]];
+  for(const [key,qty] of examples) if(!dates.has(key)) dates.set(key,qty);
+  select("2027-03-03","A");
 };
 $("mode").onchange=()=>{
   const fleet=$("mode").value==="fleet";dates=fleet?fleetOrders:singleOrders;

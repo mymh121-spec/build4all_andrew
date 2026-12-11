@@ -6,11 +6,13 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 - 제출 마감은 2026년 12월 13일 오후 1시(한국시간)다. 제출물은 3분 이내 시연 영상과 프로젝트 설명이다. [BUILD 4 ALL 제출 안내](https://build4all.devpost.com/#requirements)
 - 심사 기준: [JUDGING_CRITERIA.md](JUDGING_CRITERIA.md)
 
-**제출용 시연 영상(1분 27초)**에는 정상 순회, 상자 낙하와 정차, 기록 재생, 빵 트레이 이송과 구 운반을 담았다. [통합 MP4](docs/media/build4all-demo.mp4) · [영문 프로젝트 설명 초안](docs/SUBMISSION.md)
+**제출용 시연 영상(1분 24초)**에서 학생이 B행 주문을 입력하고, 두 로봇이 품목을 판독하고, 목적지 QR 확인 후 네 개를 반출하는 과정을 볼 수 있다. 별도 비교 장면에서는 선반 주소가 맞아도 다른 품목이면 그 칸을 보류한다. [설치 없이 영상 보기](https://mymh121-spec.github.io/build4all_andrew/) · [한국어 실습](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=ko) · [English lesson](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=en) · [영문 제출 설명](docs/SUBMISSION.md)
 
 어깨 외폭이 약 36 cm인 상체에 맞춰 궤도 베이스를 길이 55 cm, 폭 50 cm로 줄였다. [같은 시점에서 본 수정 전후](docs/media/base-proportions.jpg)
 
 두 번째 시연에서는 바닥에 놓인 지름 50 cm 구를 양손으로 들어 올리고, 궤도로 방향을 바꿔 1 m 운반한다. [구 적재 주행 · 27초 MP4](docs/media/sphere-carry.mp4)
+
+[두 로봇 라벨 판독 실습](docs/dispatch-lab.html)에서 잘못 놓인 물건과 읽을 수 없는 라벨을 비교할 수 있다. [사진 상자 SKU 등록과 여러 카트 분할](docs/FLEET.md#사진으로-만든-상자-출고하기)은 사진 도구, 출고 주문표, SQLite와 연결된다.
 
 ## 준비
 
@@ -47,11 +49,11 @@ python twin/sector_stock.py --db warehouse.sqlite3 history --sector 1-R-1-1
 
 ### 한 대로 팔레트 적재 연습하기
 
-날짜별 출고 주문표에서 실행 방식을 **한 로봇 · 예제 재고**로 고르고 출고일과 두 품목의 수량을 입력한다. 주문표를 JSON으로 저장해 저장소 루트에 두고 화면에 나온 명령을 실행한다. 저장소의 예제 주문표는 아래 명령으로 바로 실습할 수 있다. [날짜별 출고 주문표](docs/shipping-orders.html) · [예제 JSON](examples/shipping-orders.json) · [운반과 2단 적재 영상 · 27초](docs/media/pallet-order.mp4)
+날짜별 출고 주문표에서 실행 방식을 **한 로봇 · 예제 재고**로 고르고 출고일과 두 품목의 수량을 입력한다. 주문표를 JSON으로 저장해 저장소 루트에 두고 화면에 나온 명령을 실행한다. 저장소의 예제 주문표는 아래 명령으로 바로 실습할 수 있다. [날짜별 출고 주문표](docs/shipping-orders.html) · [단일 팔레트 예제 JSON](examples/pallet-orders.json) · [운반과 2단 적재 영상 · 27초](docs/media/pallet-order.mp4)
 
 ```sh
-python twin/run_warehouse.py --pick-orders examples/shipping-orders.json --ship-date 2027-03-03 --viewer
-python twin/run_warehouse.py --pick-orders examples/shipping-orders.json --ship-date 2027-03-04 --viewer
+python twin/run_warehouse.py --pick-orders examples/pallet-orders.json --ship-date 2027-03-03 --viewer
+python twin/run_warehouse.py --pick-orders examples/pallet-orders.json --ship-date 2027-03-04 --viewer
 ```
 
 | 출고일 | A4-01 부품 상자 | A4-02 소모품 상자 | 팔레트 P-01 |

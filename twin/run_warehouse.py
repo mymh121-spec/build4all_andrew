@@ -415,6 +415,9 @@ def main():
     parser.add_argument("--pick-orders", type=Path, help="날짜별 출고 품목·수량을 지정한 JSON")
     parser.add_argument("--ship-date", help="출고일 (YYYY-MM-DD). 재고 DB에서 날짜를 생략하면 신규 주문 후 후순위 주문을 실행")
     parser.add_argument("--stock-db", type=Path, help="두 로봇 비전 출고에 쓸 섹터 재고 SQLite 파일")
+    parser.add_argument("--dispatch-policy", choices=("queue", "nearest"), default="queue",
+                        help="작업 큐 순서 또는 각 로봇의 통로 경유 거리가 짧은 피킹 우선")
+    parser.add_argument("--cart-limit", type=int, default=32, help="실습용 카트당 수량 상한(1~32), 실제 배치 공간도 적용")
     parser.add_argument("--dock-cart", choices=("A", "B"), help="오배송 검증용으로 지정한 실물 카트를 반입")
     parser.add_argument("--battery-start", type=float, nargs=2, metavar=("R1", "R2"),
                         help="첫 출고 시뮬레이션의 로봇별 시작 잔량(0~100%%). 생략하면 DB 잔량 사용")
@@ -428,6 +431,10 @@ def main():
                         help="네 통로의 리프트 목표 변위(cm, 0~25, 기본 10 15 20 25)")
     parser.add_argument("--timeout", type=duration, help="제한 시뮬레이션 시간(기본 18초, 구 35초, 트레이 50초, 4통로 200초, 두 로봇 출고 900초부터 수량별 가산)")
     args = parser.parse_args()
+    if args.dispatch_policy != "queue" and not args.stock_db:
+        parser.error("--dispatch-policy nearest requires --stock-db")
+    if not 1 <= args.cart_limit <= 32 or (args.cart_limit != 32 and not args.stock_db):
+        parser.error("--cart-limit requires --stock-db and a number from 1 to 32")
     if args.dock_cart and not args.stock_db:
         parser.error("--dock-cart requires --stock-db")
     if args.battery_start is not None and (
@@ -451,20 +458,20 @@ def main():
                 from contextlib import closing
                 from fleet import dispatch_timeout, run as run_fleet
                 from fleet_scene import build_fleet
-                from sector_stock import battery_levels, cart_record, connect, parked_cart_snapshot, run_orders
+                from sector_stock import battery_levels, cart_record, connect, parked_cart_snapshot, product_catalog, run_orders
 
                 initial_batteries = args.battery_start
 
-                def simulate(day, destination, order, stock, tasks):
+                def simulate(day, destination, number, order, stock, tasks):
                     nonlocal initial_batteries
                     levels = initial_batteries if initial_batteries is not None else battery_levels(db)
                     initial_batteries = None
                     selected = args.dock_cart or destination
                     model = build_fleet(stock, args.rack_height_m if args.rack_height_m is not None else 2.5,
                                         swap_units=args.swap_units if tasks else None,
-                                        cart_station=cart_record(db, day, destination).get("station"),
+                                        cart_station=cart_record(db, day, destination, number).get("station"),
                                         cart_destination=selected, parked_cart=parked_cart_snapshot(db, day, selected),
-                                        order=order)
+                                        order=order, catalog=catalog, cart_no=number)
                     data = mujoco.MjData(model)
                     context = nullcontext()
                     if args.viewer:
@@ -477,14 +484,16 @@ def main():
                                 window.cam.distance, window.cam.azimuth, window.cam.elevation = 15, 90, -65
                         return run_fleet(model, data, tasks, args.timeout or dispatch_timeout(len(tasks)),
                                          on_log=emit, viewer=window, stock=stock, order=order,
-                                         battery_percent=levels, destination=destination)
+                                         battery_percent=levels, destination=destination, catalog=catalog, cart_no=number,
+                                         dispatch_policy=args.dispatch_policy)
 
                 try:
                     with closing(connect(args.stock_db)) as db:
-                        orders = pallet_order.load_orders(args.pick_orders, ship_date=args.ship_date, by_destination=True)
+                        catalog = product_catalog(db)
+                        orders = pallet_order.load_orders(args.pick_orders, ship_date=args.ship_date, by_destination=True, products=catalog)
                         complete = run_orders(db, orders, simulate,
                             lambda day, report: emit(dict(ship_date=day, pallet="P-01", **report)),
-                            include_deferred=args.ship_date is None, by_destination=True)
+                            include_deferred=args.ship_date is None, by_destination=True, numbered=True, cart_limit=args.cart_limit)
                 except sqlite3.Error as error:
                     parser.error(str(error))
                 return 0 if complete else 1

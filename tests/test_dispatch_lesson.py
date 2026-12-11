@@ -1,0 +1,93 @@
+"""Exercise the published dispatch lesson and order export with Chromium."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+HELPERS = """
+const byId=id=>document.getElementById(id);
+const check=(condition,message)=>{if(!condition) throw new Error(message)};
+const change=(id,value,event='change')=>{
+    byId(id).value=value; byId(id).dispatchEvent(new Event(event));
+};
+"""
+LESSON = """
+check(document.documentElement.lang==="en","English link");
+check(byId("reveal").disabled && byId("result").hidden,"prediction must come first");
+change("guess","stop"); byId("reveal").click();
+check(byId("feedback").textContent.includes("Look at both robots"),"incorrect prediction feedback");
+check(byId("changed").querySelector("tr.held").textContent.includes("Unreadable"),"held slot");
+check(byId("changed").querySelector("tr.loaded").textContent.includes("SUPPLIES"),"peer shipment");
+change("guess","peer"); byId("reveal").click();
+check(byId("feedback").textContent.startsWith("Correct."),"correct prediction");
+change("mode","swapped"); check(byId("result").hidden,"stale result");
+change("guess","peer"); byId("reveal").click();
+check(byId("changed").querySelector("tr.held").textContent.includes("ROLL_TRAY"),"mismatch");
+change("action","restart"); byId("tryAction").click();
+check(byId("recovered").hidden && byId("actionReply").textContent.includes("already"),"new order feedback");
+change("action","dispatch"); byId("tryAction").click();
+check(byId("actionReply").textContent.includes("needs one PARTS"),"short order feedback");
+change("action","correct"); byId("tryAction").click();
+check(!byId("recovered").hidden && byId("recovered").textContent.includes("SUPPLIES #3"),"existing receipt");
+check(byId("recovered").textContent.includes("Holding bay → P-01 → Outbound"),"resumed cart route");
+change("language","ko");
+check(document.documentElement.lang==="ko" && byId("feedback").textContent.includes("맞았습니다"),"language switch");
+check(byId("recovered").textContent.includes("부족") || byId("recovered").textContent.includes("미피킹 없음"),"Korean recovery");
+byId("showCompare").click();
+const results=byId("policyResults").querySelectorAll("tbody tr");
+check(results.length===2 && [...results].every(row=>row.cells[6].textContent==="2" && row.cells[7].textContent==="0"),"policy comparison");
+"""
+
+ORDERS = """
+check(byId("days").childElementCount===0 && byId("save").disabled,"unexpected initial orders");
+let download;
+HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(r=>r.json())};
+async function exported(){byId("save").click();return (await download).orders}
+change("day","2027-03-12");change("route","B");change("parts","1","input");
+const first=await exported();
+check(first.length===1 && first[0].destination==="B" && first[0].ship_date==="2027-03-12" && first[0].items.PARTS===1,"custom order polluted");
+change("day","2027-03-03");change("route","A");change("supplies","3","input");
+check((await exported()).length===2,"second date lost");
+byId("loadExamples").click();byId("loadExamples").click();
+const merged=await exported();
+check(merged.length===3 && merged[0].items.SUPPLIES===3 && !merged[0].items.PARTS,"example overwrote user data");
+change("mode","single"); check(byId("days").childElementCount===0,"fleet leaked into single");
+byId("loadExamples").click();const single=await exported();
+check(single.length===2 && single.every(row=>!("destination" in row)),"single mode export");
+change("mode","fleet");check((await exported()).length===3,"fleet order lost");
+"""
+
+
+class BrowserDispatchTest(unittest.TestCase):
+    def check_page(self, name, script):
+        edge = Path(os.environ.get("ProgramFiles(x86)", "")) / "Microsoft/Edge/Application/msedge.exe"
+        browser = (os.environ.get("CHROME_BIN") or shutil.which("chromium") or
+                   shutil.which("google-chrome") or (str(edge) if edge.is_file() else None))
+        if not browser:
+            self.skipTest("requires Chromium or CHROME_BIN")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            shutil.copy(DOCS / "sku.js", folder)
+            page = folder / name
+            source = (DOCS / name).read_text(encoding="utf8")
+            probe = ("<script>(async()=>{const out=document.createElement('output');out.id='verdict';"
+                     "document.body.append(out);try{" + HELPERS + script +
+                     "out.textContent='PASS'}catch(err){out.textContent=String(err)}})()</script>")
+            page.write_text(source.replace("</body>", probe + "</body>"), encoding="utf8")
+            proc = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run",
+                                   "--disable-extensions", "--user-data-dir=" + str(folder / "browser"),
+                                   "--virtual-time-budget=7000", "--dump-dom", page.as_uri() + "?lang=en"],
+                                  capture_output=True, timeout=45, check=True)
+            verdict = re.search(r'<output id="verdict">([^<]*)</output>', proc.stdout.decode("utf8"))
+            self.assertIsNotNone(verdict, "browser test script did not finish")
+            self.assertEqual(verdict[1], "PASS")
+
+    def test_prediction_recovery_and_comparison(self):
+        self.check_page("dispatch-lab.html", LESSON)
+
+    def test_explicit_order_examples(self):
+        self.check_page("shipping-orders.html", ORDERS)

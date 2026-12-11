@@ -11,17 +11,18 @@ import mujoco
 import numpy as np
 from fleet import dispatch_timeout, run
 from fleet_scene import PALLET, build_fleet
+from fleet_cargo import PRODUCTS, split_carts
 from imageio_ffmpeg import count_frames_and_secs, write_frames
 from l_cart import CART_OFFSETS, DOORS
 from pallet_order import load_orders
 from PIL import Image, ImageDraw, ImageFont
-from sector_stock import battery_levels, cart_record, choose_units, connect, pallet_units, parked_cart_snapshot, snapshot
+from sector_stock import battery_levels, cart_record, choose_units, connect, pallet_units, parked_cart_snapshot, snapshot, product_catalog, numbered_carts
 
 
 def record(stock, tasks, day, output, *, swap_units=None, order=None, cart_at_dock=False, cart_station=None,
-           battery_percent=(100.0, 100.0), destination="A", parked_cart=None):
+           battery_percent=(100.0, 100.0), destination="A", parked_cart=None, catalog=PRODUCTS, cart_no=0):
     model = build_fleet(stock, swap_units=swap_units, cart_at_dock=cart_at_dock, cart_station=cart_station,
-                        cart_destination=destination, parked_cart=parked_cart, order=order)
+                        cart_destination=destination, parked_cart=parked_cart, order=order, catalog=catalog, cart_no=cart_no)
     data = mujoco.MjData(model)
     fps = 24
     cam = mujoco.MjvCamera()
@@ -55,7 +56,7 @@ def record(stock, tasks, day, output, *, swap_units=None, order=None, cart_at_do
             nonlocal show_issue, cart_event
             if event["phase"].startswith("cart_") and "from" in event:
                 cart_event = event if event["phase"] not in ("cart_parked", "cart_doors_open", "cart_doors_locked") else None
-            if event["phase"] == "item_mismatch":
+            if event["phase"] in ("item_mismatch", "item_unreadable"):
                 flagged.append(event)
                 show_issue = True
 
@@ -161,7 +162,7 @@ def record(stock, tasks, day, output, *, swap_units=None, order=None, cart_at_do
             if issue:
                 peer = next(c for c in carriers if c.name != issue["robot"])
                 caption = f"{issue['robot']} flagged slot {issue['slot']} at {issue['sector']}   /   Leaving item on shelf"
-                detail = f"Ordered {issue['sku']}   /   Read {issue['scanned_sku']}      |      {peer.name}: {peer.phase.replace('_', ' ')}"
+                detail = f"Ordered {issue['sku']}   /   Read {issue['scanned_sku'] or 'unreadable'}      |      {peer.name}: {peer.phase.replace('_', ' ')}"
             elif final:
                 caption = f"Roll cage at {final['cart']['station']}   /   Doors locked   /   {final['verified_packages']} items"
                 detail = f"Robot contacts: {final['robot_contacts']}     Minimum center distance: {final['min_center_distance_m']:.2f} m"
@@ -207,7 +208,7 @@ def record(stock, tasks, day, output, *, swap_units=None, order=None, cart_at_do
                 stock=stock,
                 order=order,
                 battery_percent=battery_percent,
-                destination=destination,
+                destination=destination, catalog=catalog, cart_no=cart_no,
                 on_log=logged,
                 on_frame=draw,
                 on_scan=seen,
@@ -232,6 +233,7 @@ if __name__ == "__main__":
     ap.add_argument("--pick-orders", required=True, type=Path)
     ap.add_argument("--ship-date", required=True)
     ap.add_argument("--destination", choices=("A", "B"), help="같은 날 두 목적지가 있으면 촬영할 카트 선택")
+    ap.add_argument("--cart-no", type=int, help="분할 주문의 카트 번호(1부터)")
     ap.add_argument("--battery-start", type=float, nargs=2, metavar=("R1", "R2"),
                     help="녹화에서만 사용할 로봇별 시작 잔량(0~100%%)")
     ap.add_argument("--swap-units", nargs=2, type=int, metavar=("A", "B"), help="두 상자를 맞바꾼 오배치 시연")
@@ -241,7 +243,9 @@ if __name__ == "__main__":
         ap.error("배터리 잔량은 0~100% 범위여야 합니다.")
     if args.output.suffix.lower() != ".mp4" or args.output.resolve() == args.stock_db.resolve():
         ap.error("output must be a separate .mp4 file")
-    orders = load_orders(args.pick_orders, ship_date=args.ship_date, by_destination=True)
+    with closing(connect(args.stock_db)) as db:
+        catalog = product_catalog(db)
+    orders = load_orders(args.pick_orders, ship_date=args.ship_date, by_destination=True, products=catalog)
     if not args.destination and len(orders) != 1:
         ap.error("같은 날짜에 여러 목적지가 있습니다. --destination A 또는 B를 지정하세요.")
     destination = args.destination or next(iter(orders))[1]
@@ -250,9 +254,25 @@ if __name__ == "__main__":
         ap.error("해당 날짜와 목적지의 주문이 없습니다.")
     with closing(connect(args.stock_db)) as db:
         db.execute("BEGIN")
-        staged = pallet_units(db, args.ship_date, destination)
+        saved = dict(db.execute("SELECT cart_no,manifest FROM dispatches WHERE day=? AND route=?",
+                                (args.ship_date, destination)))
+        if saved:
+            choices = {n: json.loads(s) for n, s in saved.items()}
+            total = Counter()
+            for part in choices.values():
+                total.update(part)
+            if total != order:
+                ap.error("저장된 주문 수량이 다릅니다.")
+        else:
+            parts = split_carts(order, catalog)
+            choices = numbered_carts(db, destination, parts)
+        cart_no = args.cart_no if args.cart_no is not None else next(iter(choices))
+        if cart_no not in choices:
+            ap.error("해당 카트 번호가 없습니다.")
+        order = choices[cart_no]
+        staged = pallet_units(db, args.ship_date, destination, cart_no)
         stock = snapshot(db) + staged
-        station = cart_record(db, args.ship_date, destination).get("station")
+        station = cart_record(db, args.ship_date, destination, cart_no).get("station")
         levels = args.battery_start if args.battery_start is not None else battery_levels(db)
         parked_cart = parked_cart_snapshot(db, args.ship_date, destination)
     tasks = choose_units(stock, Counter(order) - Counter(u["sku"] for u in staged), allow_short=True)
@@ -269,7 +289,7 @@ if __name__ == "__main__":
                 order=order,
                 cart_station=station,
                 battery_percent=levels,
-                destination=destination,
+                destination=destination, catalog=catalog, cart_no=cart_no,
                 parked_cart=parked_cart,
             )
         )

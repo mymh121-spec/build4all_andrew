@@ -121,6 +121,19 @@ class MixedCargoTest(unittest.TestCase):
         self.assertEqual(unit, stock[0])
         self.assertEqual(plan[index].sku, "BARE_ROLL")
 
+    def test_nearest_mixed_pick_respects_stack_and_other_robot(self):
+        plan = cage_plan({"LONG_BOX": 2, "ROLL_TRAY": 1}, MIXED_VERSION)
+        near_tray = [{"sku": "ROLL_TRAY"}, {"sku": "LONG_BOX"}]
+        args = (plan, {}, set(), near_tray, None)
+        self.assertEqual(next_pick(*args)[1], near_tray[1])
+        tray_slot, unit = next_pick(*args, prefer_pending_order=True)
+        self.assertEqual(unit, near_tray[0])
+        index, unit = next_pick(plan, {}, {tray_slot}, near_tray, None, prefer_pending_order=True)
+        self.assertEqual(unit, near_tray[1])
+        self.assertEqual(plan[index].layer, 0)
+        self.assertEqual(next_pick(plan, {}, {index, tray_slot}, near_tray, None, prefer_pending_order=True),
+                         (None, None))
+
     def test_mixed_order_through_inventory_and_dispatch(self):
         ((day, destination), order), = load_orders(ROOT / "examples/mixed-cargo.json", by_destination=True).items()
         with closing(sqlite3.connect(":memory:")) as db:

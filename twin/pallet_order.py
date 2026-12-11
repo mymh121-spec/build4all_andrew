@@ -12,7 +12,7 @@ import mujoco
 import numpy as np
 from aisle_layout import AISLE_Y
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X, build
-from fleet_cargo import PRODUCTS, cage_plan, packing_version
+from fleet_cargo import PRODUCTS
 from packing import BOX_HALF, CAGE_CAPACITY, PALLET_CAPACITY, load_plan, packed_load_fits
 from simulation import check_state, step_budget
 from tray_transfer import normal_force
@@ -41,7 +41,7 @@ class OrderFormatError(ValueError):
     """출고 주문표를 읽을 수 없는 형식이다."""
 
 
-def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False):
+def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False, products=PRODUCTS):
     def iso(value):
         if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
             raise ValueError("ship_date must be YYYY-MM-DD")
@@ -53,8 +53,7 @@ def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False)
     if not isinstance(orders, dict) or not isinstance(orders.get("orders"), list):
         raise OrderFormatError("orders must be an array")
     daily = {}
-    catalog = PRODUCTS if by_destination else CATALOG
-    day_routes = {}
+    catalog = products if by_destination else CATALOG
     for order in orders["orders"]:
         if not isinstance(order, dict):
             raise OrderFormatError("each order must have ship_date and items")
@@ -62,17 +61,18 @@ def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False)
         destination = order.get("destination", "A")
         if destination not in ("A", "B"):
             raise OrderFormatError(f"{day}: destination must be A or B")
+        if ship_date is not None and day != ship_date:
+            continue
+        if not by_destination and "destination" in order:
+            raise OrderFormatError(f"{day}: {destination}행 카트 주문은 --stock-db warehouse.sqlite3 옵션으로 실행하세요.")
         items = order.get("items")
         if not isinstance(items, dict) or not items:
             raise ValueError(f"{day}: items must be a non-empty SKU to quantity mapping")
         for sku, n in items.items():
             if sku not in catalog or type(n) is not int or n <= 0:
                 raise ValueError(f"{day}: invalid SKU or quantity: {sku} {n}")
-        if ship_date is None or day == ship_date:
-            if not by_destination and day_routes.setdefault(day, destination) != destination:
-                raise OrderFormatError(f"{day}: 여러 목적지의 주문은 --stock-db로 실행하세요.")
-            key = (day, destination) if by_destination else day
-            daily.setdefault(key, Counter()).update(items)
+        key = (day, destination) if by_destination else day
+        daily.setdefault(key, Counter()).update(items)
     if ship_date is not None and not daily:
         raise ValueError(f"no order for {ship_date}")
     manifests = {}
@@ -81,10 +81,8 @@ def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False)
             if demo_stock and not by_destination and n > CATALOG[sku].stock:
                 raise ValueError(f"{sku}: requested {n}, in stock {CATALOG[sku].stock}")
         capacity = PALLET_CAPACITY if demo_stock and not by_destination else CAGE_CAPACITY
-        if quantities.total() > capacity:
+        if not by_destination and quantities.total() > capacity:
             raise ValueError(f"P-01 capacity is {capacity} packages")
-        if by_destination:
-            cage_plan(quantities, packing_version(quantities))
         manifests[day] = dict(sorted(quantities.items(), key=lambda item: -catalog[item[0]].mass))
     return manifests
 

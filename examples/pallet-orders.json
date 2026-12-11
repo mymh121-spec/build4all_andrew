@@ -1,0 +1,4 @@
+{"orders": [
+  {"ship_date":"2027-03-03","items":{"PARTS":2,"SUPPLIES":2}},
+  {"ship_date":"2027-03-04","items":{"PARTS":1,"SUPPLIES":1}}
+]}

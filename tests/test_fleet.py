@@ -346,7 +346,7 @@ class LedgerTest(unittest.TestCase):
         old.close()
         upgraded = connect(path)
         self.addCleanup(upgraded.close)
-        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 8)
+        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 12)
         self.assertEqual(
             tuple(upgraded.execute("SELECT scanned,scanned_sku FROM movements").fetchone()), ("1-R-2-2", None)
         )
@@ -583,7 +583,7 @@ class FleetTest(unittest.TestCase):
                 self.assertIsNone(reader.read(cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)))
 
     def test_carton_read_is_required_at_the_ordered_slot(self):
-        for swap, observed, reason in ((True, "SUPPLIES", "needs_review"), (False, None, "item_unreadable")):
+        for swap, observed, reason in ((True, "SUPPLIES", "needs_review"), (False, None, "needs_review")):
             with self.subTest(reason):
                 m = build_fleet(self.stock, swap_units=(1, 4) if swap else None)
                 if not swap:
@@ -607,9 +607,7 @@ class FleetTest(unittest.TestCase):
                 )
                 self.assertEqual(report["result"], reason, report)
                 self.assertEqual(
-                    {k: v for k, v in report["misplacements"][0].items() if k not in ("t_s", "detected_at")}
-                    if swap
-                    else report["refused_pick"],
+                    {k: v for k, v in report["misplacements"][0].items() if k not in ("t_s", "detected_at")},
                     {
                         "robot": "R1",
                         "sector": "1-R-1-1",
@@ -623,8 +621,8 @@ class FleetTest(unittest.TestCase):
                 self.assertFalse(d.eq_active[m.equality("R1_unit4_grip").id])
                 np.testing.assert_allclose(d.geom_xpos[geom], start, atol=0.002)
                 self.assertEqual(len(snapshot(db)), len(self.stock))
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM slot_issues").fetchone()[0], int(swap))
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM dispatches").fetchone()[0], int(swap))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM slot_issues").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM dispatches").fetchone()[0], 1)
                 self.assertEqual(
                     db.execute("SELECT COUNT(*) FROM movements WHERE action='ship'").fetchone()[0], 0
                 )

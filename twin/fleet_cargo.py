@@ -1,6 +1,7 @@
 """Fleet SKU dimensions, allowable stacking loads and deterministic mixed-order packing."""
 
 from dataclasses import dataclass
+import re
 
 from packing import CAGE_CAPACITY, GAP, PACKING_VERSION, Slot, available_slot, load_plan
 
@@ -16,6 +17,7 @@ class Package:
     color: tuple
     top_load: float
     handling: str = "box"
+    marker: int | None = None
 
 
 PRODUCTS = {
@@ -25,38 +27,64 @@ PRODUCTS = {
     "ROLL_TRAY": Package(.22, .16, .084, .22, (.20, .62, .52, 1), 0, "tray"),
     "BARE_ROLL": Package(.16, .052, .052, .11, (.16, .29, .20, 1), 0, "jaws"),
 }
-MIXED_VERSION = 2
+BUILTIN_MARKERS = {0: "PARTS", 1: "SUPPLIES", 2: "LONG_BOX", 3: "ROLL_TRAY", 4: "BARE_ROLL"}
+
+
+def item_codes(catalog):
+    return {**BUILTIN_MARKERS, **{p.marker: sku for sku, p in catalog.items() if p.marker is not None}}
+
+
+def read_product(spec):
+    if not isinstance(spec, dict) or not isinstance(spec.get("sku"), str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,15}", spec["sku"]):
+        raise ValueError("SKU는 영문 대문자로 시작하는 대문자·숫자·밑줄 1~16자입니다.")
+    marker = spec.get("marker")
+    if type(marker) is not int or not 5 <= marker <= 49 or spec.get("handling") != "box":
+        raise ValueError("사용자 품목은 흡착 상자와 5~49번 품목 마커를 지원합니다.")
+    values = []
+    for field, low, high in (("length_m", .08, .22), ("width_m", .08, .16), ("height_m", .035, .09),
+                             ("mass_kg", .08, .30), ("top_load_kg", 0, .30)):
+        v = spec.get(field)
+        if type(v) not in (float, int) or not low <= v <= high:
+            raise ValueError(f"{field}: {low}~{high} 범위의 수를 입력하세요.")
+        values.append(v)
+    length, width, height, mass, top_load = values
+    return Package(length, width, height, mass, (.52, .39, .68, 1), top_load, marker=marker)
+
+
+MIXED_VERSION = 3
 
 
 def packing_version(order):
     return MIXED_VERSION if any(k not in ("PARTS", "SUPPLIES") for k in order) else PACKING_VERSION
 
 
-def cage_plan(order, version):
+def cage_plan(order, version, catalog=PRODUCTS):
     count = sum(order.values())
-    if version != MIXED_VERSION:
+    if version < 2:
         return load_plan(count, cage=True, legacy=not version)
     if not 0 < count <= CAGE_CAPACITY:
         raise ValueError("한 롤테이너에 담을 수 있는 최대 수량은 32개입니다.")
     rows = [[]]
-    used_width = 0.0
-    for sku in sorted(order, key=lambda k: (-PRODUCTS[k].length, k)):
-        item = PRODUCTS[sku]
+    used = [0.0]
+    for sku in sorted(order, key=lambda k: (-catalog[k].length, k)):
+        item = catalog[sku]
         qty = order[sku]
         while qty:
             stack = min(qty, 2 if item.top_load >= item.mass else 1)
             # Include jaw withdrawal and the two chocks around a loose cylinder.
             width = max(item.width, .18) if item.handling == "jaws" else item.width
-            if rows[-1] and used_width + GAP + width > .62:
+            candidates = range(len(rows)) if version >= 3 else [len(rows) - 1]
+            idx = next((i for i in candidates if not rows[i] or used[i] + GAP + width <= .620000001), len(rows))
+            if idx == len(rows):
                 rows.append([])
-                used_width = 0.0
-            used_width += (GAP if rows[-1] else 0) + width
-            rows[-1].append((sku, stack, width))
+                used.append(0.0)
+            used[idx] += (GAP if rows[idx] else 0) + width
+            rows[idx].append((sku, stack, width))
             qty -= stack
-    depths = [max(ROLL_BAY_LENGTH if PRODUCTS[k].handling == "jaws" else PRODUCTS[k].length
+    depths = [max(ROLL_BAY_LENGTH if catalog[k].handling == "jaws" else catalog[k].length
                   for k, _, _ in row) for row in rows]
     depth = sum(depths) + (len(rows) - 1) * GAP
-    if depth > .73:
+    if depth > .73 + 1e-9:
         raise ValueError("화물 치수와 적층 제한을 적용하면 롤테이너 적재 공간을 초과합니다.")
     slots = []
     back = depth / 2 if len(rows) > 1 else depths[0] / 2 - .05
@@ -74,7 +102,42 @@ def cage_plan(order, version):
     return tuple(slots)
 
 
-def next_pick(plan, placements, occupied, pending, rejected_sku):
+def split_carts(order, catalog=PRODUCTS, limit=CAGE_CAPACITY):
+    """Assign units to the first cage whose complete manifest still fits."""
+    if not 1 <= limit <= CAGE_CAPACITY or not order:
+        raise ValueError("카트당 수량 범위는 1~32입니다.")
+    if any(sku not in catalog or type(qty) is not int or qty < 1 for sku, qty in order.items()):
+        raise ValueError("품목과 수량을 확인하세요.")
+    try:
+        if sum(order.values()) <= limit:
+            cage_plan(order, packing_version(order), catalog)
+            return [dict(order)]
+    except ValueError:
+        pass
+    carts = []
+    for sku in sorted(order, key=lambda k: (-catalog[k].length, k)):
+        for _ in range(order[sku]):
+            for part in carts:
+                if sum(part.values()) >= limit:
+                    continue
+                candidate = {**part, sku: part.get(sku, 0) + 1}
+                try:
+                    cage_plan(candidate, packing_version(candidate), catalog)
+                except ValueError:
+                    continue
+                part.update(candidate)
+                break
+            else:
+                cage_plan({sku: 1}, packing_version({sku: 1}), catalog)
+                carts.append({sku: 1})
+    return carts
+
+
+def cart_label(route, number=0):
+    return f"{route}-{number:02d}" if number else route
+
+
+def next_pick(plan, placements, occupied, pending, rejected_sku, *, prefer_pending_order=False):
     if not plan[0].sku:
         slot = available_slot(plan, placements, occupied)
         unit = next((u for u in pending if u["sku"] != rejected_sku), pending[0])
@@ -82,17 +145,21 @@ def next_pick(plan, placements, occupied, pending, rejected_sku):
     # Keep reservations on the same row and layer while another robot is placing cargo.
     active = occupied - set(placements)
     group = min(((plan[i].row, plan[i].layer) for i in active), default=None)
-    fallback = (None, None)
+    available = {}
+    pending_skus = {unit["sku"] for unit in pending}
     for i, slot in enumerate(plan):
         if group is not None and (slot.row, slot.layer) != group:
             continue
         if i in occupied or (slot.below is not None and slot.below not in placements):
             continue
-        unit = next((u for u in pending if u["sku"] == slot.sku), None)
-        if unit is not None:
-            if slot.sku != rejected_sku:
-                return i, unit
-            if fallback[0] is None:
-                fallback = (i, unit)
-                group = (slot.row, slot.layer)
-    return fallback
+        if slot.sku in pending_skus:
+            available.setdefault(slot.sku, i)
+            group = (slot.row, slot.layer)
+    if not available:
+        return None, None
+    if prefer_pending_order:
+        eligible = (unit["sku"] for unit in pending if unit["sku"] in available)
+    else:
+        eligible = iter(available)
+    sku = next((sku for sku in eligible if sku != rejected_sku), next(iter(available)))
+    return available[sku], next(unit for unit in pending if unit["sku"] == sku)

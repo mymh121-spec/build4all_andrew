@@ -1,0 +1,10 @@
+{
+  "sku": "TEA_BOX",
+  "marker": 7,
+  "handling": "box",
+  "length_m": 0.17,
+  "width_m": 0.12,
+  "height_m": 0.06,
+  "mass_kg": 0.21,
+  "top_load_kg": 0.24
+}

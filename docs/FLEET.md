@@ -2,6 +2,18 @@
 
 R1이 빈 롤테이너를 적재장 P-01로 가져오면 두 로봇이 선반 명패와 상자 품목을 읽고 카트에 주문을 쌓는다. 주문 수량이 채워지면 R1이 적재 카트를 출고장에 인계한다. 시연 영상에서 카트 연결, 상자 판독, 적재 상태와 반출을 차례로 볼 수 있다. [시연 영상](media/fleet-picking.mp4) · [3월 3일 출고 직후의 재고표](media/sector-stock.html)
 
+## 주문표와 배차 실험
+
+[출고 주문표](shipping-orders.html)는 빈 상태에서 시작한다. 날짜와 목적지를 고른 뒤 수량을 입력해 저장한다. 여러 날짜를 입력하면 한 파일에 함께 저장된다. ‘예제 주문 불러오기’는 없는 날짜·목적지 조합만 추가한다. 단일 로봇 주문과 두 로봇 주문은 따로 편집한다.
+
+기본 배차는 기존 작업 순서(`queue`)를 따른다. 두 로봇 실행 명령에 `--dispatch-policy nearest`를 붙이면 대기 지점에서 교차로와 통로 입구를 거쳐 선반까지 가는 거리가 짧은 적재 가능 작업부터 고른다. 같은 초기 조건에서 두 방식을 다시 측정하려면 아래 명령을 실행한다. 서로 독립된 DB 복사본을 만들고 출고와 보관·복구 시나리오까지 실행해 한 파일에 기록한다.
+
+```powershell
+python twin/dispatch_lab.py dispatch-lab.html
+```
+
+카트 적재가 거부되면 `python twin/sector_stock.py --db warehouse.sqlite3 refusals`로 조회한다. `expected_cart_id`는 주문에 배정한 카트, `scanned_cart`는 마지막 QR 판독값이다. 같은 A행이어도 A-01과 A-02를 구분한다. 예전 DB는 열 때 갱신하며 과거에 저장되지 않은 기대 번호는 ‘기록 없음’으로 표시한다.
+
 ## A행과 B행 롤테이너
 
 A행과 B행 카트의 뒤쪽 고정 프레임에 각각 QR 하나를 붙였다. 카메라로 읽으면 `CART:A`, `CART:B`가 나온다. 카트마다 적재 위치가 정해져 있어 R1이 주문 목적지의 빈 카트를 반입한다. 각 로봇은 상자를 내리기 직전과 그립을 풀기 직전에 같은 카트 QR을 읽는다. 반대 목적지이면 `cart_destination_mismatch`, 판독할 수 없으면 `cart_qr_unreadable`로 멈추며 상자를 잡은 상태를 유지한다.
@@ -67,7 +79,7 @@ python twin/sector_stock.py --db tiers-demo.sqlite3 cart --day 2027-03-03
 | 장소 | 적재 가능한 표준 상자 | 배치 순서 |
 |---|---:|---|
 | 고정 팔레트 | 예제 재고 최대 6개 | 접근로에서 먼 쪽부터 최대 3열을 채우고 그 위에 2단으로 쌓는다. |
-| 롤테이너 | 주문당 최대 32개 | 최대 4열, 깊이 4줄, 2단이다. 문 쪽을 비워 둔 채 안쪽 줄부터 채운다. 오른쪽에는 흡착 암이 지나갈 공간을 남긴다. |
+| 롤테이너 | 카트 한 대당 최대 32개 | 최대 4열, 깊이 4줄, 2단이다. 문 쪽을 비워 둔 채 안쪽 줄부터 채운다. 오른쪽에는 흡착 암이 지나갈 공간을 남긴다. |
 
 ![규격 상자 6개와 32개의 목표 배치](media/dense-loading.png)
 
@@ -183,7 +195,7 @@ python twin/run_warehouse.py --stock-db partial-demo.sqlite3 --pick-orders parti
 | `passed` | 주문 수량 전체의 라벨, 적재 위치와 하중을 검증함 |
 | `partial` | 일부 적재 완료. 미충족 품목과 수량은 `outstanding`에 표시 |
 | `needs_review` | 가져올 수 있는 정상 재고가 없어 적재한 상자가 없음 |
-| `item_unreadable` | 품목을 특정할 수 없어 작업 중단. 라벨을 확인한 뒤 재실행 |
+| `item_unreadable` | 근접·광각 카메라 모두 실패하면 해당 칸만 보류한다. 다른 로봇은 작업을 계속하며, 라벨 확인 뒤 `resolve`로 해제한다. |
 
 `partial`과 `needs_review`는 주문에 남은 품목이 있다는 뜻으로 종료 코드 1을 반환한다. 오배치 두 칸을 동시에 확인하려면 새 DB에서 위 명령의 상자 번호를 `--swap-units 1 4`로 바꾼다. 이 경우 두 칸을 보류하고 나머지 네 상자로 3월 3일 주문을 마친다. [오배치 두 칸과 출고 이력이 표시된 재고표](media/misplaced-stock.html)
 
@@ -277,4 +289,39 @@ python twin/record_fleet.py --stock-db recording.sqlite3 --pick-orders examples/
 
 ```sh
 python twin/record_fleet.py --stock-db mixed.sqlite3 --pick-orders examples/mixed-cargo.json --ship-date 2027-03-05 --destination B mixed-dispatch.mp4
+```
+
+## 라벨 보류 비교 실습
+
+[학생용 실습](dispatch-lab.html)에서 정상 주문을 살펴본 뒤, R1의 품목 라벨을 가리거나 원통 트레이와 위치를 바꿔 보자. 예측을 선택하면 같은 주문에서 측정한 카메라 판독과 R2의 적재 시점을 볼 수 있다. 실제 모델로 세 기록을 다시 만들려면 저장소 루트에서 다음 명령을 실행한다.
+
+```sh
+python twin/dispatch_lab.py docs/dispatch-lab.html
+```
+
+## 사진으로 만든 상자 출고하기
+
+1. [사진 화물 도구](photo-cargo.html)에서 정면·옆면 사진을 넣고 실측 높이와 질량을 입력한다. 옆면 대신 잰 깊이도 입력할 수 있다. 충돌 모양을 **상자**로 선택한다.
+2. ‘이 상자를 출고 품목으로 등록하기’에서 SKU, 다른 품목과 겹치지 않는 마커 번호(5~49), 상단 허용 하중을 입력한다. 사진의 폭·깊이와 실측값을 대조한 후 JSON을 저장한다. 흡착 상자의 허용 치수는 긴 변 8~22 cm, 짧은 변 8~16 cm, 높이 3.5~9 cm이며 질량은 80~300 g이다. 상단 하중 0은 단층 적재다.
+3. 아래처럼 입고한 뒤, [출고 주문표](shipping-orders.html)에 **같은 JSON**을 불러와 목적지와 수량을 저장한다. 사진에서 등록한 치수로 트윈이 상자를 만들고 해당 마커를 붙인다. 형상 XML은 순회·선반 실험에서도 쓸 수 있다. [사진 도구에서 저장한 TEA_BOX 예시](../examples/cargo/TEA_BOX.json)
+
+```sh
+python twin/sector_stock.py --db warehouse.sqlite3 init
+python twin/sector_stock.py --db warehouse.sqlite3 register TEA_BOX.json
+python twin/sector_stock.py --db warehouse.sqlite3 catalog
+python twin/sector_stock.py --db warehouse.sqlite3 put 1-R-2-1 TEA_BOX 1
+python twin/run_warehouse.py --stock-db warehouse.sqlite3 --pick-orders shipping-orders.json
+```
+
+## 한 목적지의 카트를 나누고 이어 싣기
+
+주문표와 실행기는 카트마다 바닥 면적, 적층 지지와 32개 상한을 검사한다. 한 카트에 들어가지 않으면 같은 목적지에 번호를 붙여 배정한다. 예를 들어 원통 트레이 10개는 9개와 1개로 나뉜다. 주문표는 카트 순서를 미리 보여주고 실제 번호는 DB가 해당 목적지의 마지막 번호 다음부터 부여한다. 카트 하나에 QR 하나가 붙으며 분할한 B행 카트의 첫 두 대의 판독값은 `CART:B-01`, `CART:B-02`다. 같은 B행이어도 카트 번호가 다르면 그립을 풀지 않는다.
+
+분할 계획은 첫 피킹 전에 SQLite에 기록한다. 한 카트가 보관장에 있어도 나머지 카트는 독립적으로 처리한다. 같은 주문표로 다시 실행하면 기존 카트의 자리와 적재 수량을 복원해 부족분만 채운다. 이송 레인은 카트를 한 대씩 반입하고 보관장·출고장은 인계 지점으로 모델링한다. 작은 주문으로 나눠 보는 실습은 `--cart-limit 2`를 사용한다. 등록된 주문은 재실행할 때 처음 나눈 계획을 따른다.
+
+```sh
+python twin/run_warehouse.py --stock-db warehouse.sqlite3 --pick-orders shipping-orders.json --cart-limit 2
+python twin/sector_stock.py --db warehouse.sqlite3 cart
+python twin/sector_stock.py --db warehouse.sqlite3 deferred
+python twin/sector_stock.py --db warehouse.sqlite3 history
 ```

@@ -10,7 +10,7 @@ import numpy as np
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X
 from fleet_battery import LOW_PERCENT, RESUME_PERCENT, Battery
 from cargo_model import projected_offsets
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, next_pick, packing_version
+from fleet_cargo import PRODUCTS as CATALOG, cage_plan, next_pick, packing_version, item_codes, cart_label
 from roll_handling import inside_tray, roll_pose, roll_supported
 from fleet_scene import (
     CAM_X,
@@ -19,7 +19,6 @@ from fleet_scene import (
     CROSS,
     GATE,
     HOMES,
-    ITEM_CODES,
     ITEM_MARKERS,
     LEVEL_HEIGHTS,
     MAST_TRAVEL,
@@ -40,6 +39,13 @@ CART_APPROACH_Y = -1.40
 CART_REACH = 0.53
 # Allow two rejected pickups, replacement trips and the final return from outbound.
 DEFAULT_TIMEOUT = 900.0
+
+
+def pickup_distance(home, sector):
+    """Distance along the controller's home, crossing, gate and scan waypoints."""
+    _, lane_y = sector_xy(sector)
+    scan_x = tag_x(sector) - SECTORS[sector].sign * CAM_X
+    return abs(home[0] - CROSS) + abs(home[1] - lane_y) + abs(CROSS - GATE) + abs(GATE - scan_x)
 
 
 def dispatch_timeout(count):
@@ -108,7 +114,9 @@ def seated(m, d, g, support, target):
 
 
 class Carrier:
-    def __init__(self, m, d, index, traffic, log, cartons, percent=100.0, destination="A"):
+    def __init__(self, m, d, index, traffic, log, cartons, percent=100.0, destination="A", catalog=CATALOG, cart_no=0):
+        self.cart_id = cart_label(destination, cart_no)
+        self.catalog = catalog
         self.m, self.d, self.home, self.traffic, self.log = m, d, HOMES[index], traffic, log
         self.name = f"R{index + 1}"
         self.destination = destination
@@ -155,7 +163,7 @@ class Carrier:
         _, self.y = sector_xy(self.sector)
         self.pick_xy = np.array(slot_xy(self.sector, u["slot"]))
         self.g = self.m.geom("unit" + str(u["id"])).id
-        self.handling = CATALOG[u["sku"]].handling
+        self.handling = self.catalog[u["sku"]].handling
         self.jaw_holding = False
         self.jaw_close_s = 0.0
         if self.handling == "jaws":
@@ -453,13 +461,16 @@ class Carrier:
         if next_phase and self.held >= settle:
             if phase in ("dock_pallet", "lower"):
                 self.scanned_cart = scan(self.name, cart=True)
-                if self.scanned_cart != self.destination:
+                if self.scanned_cart != self.cart_id:
                     self.change("cart_qr_unreadable" if self.scanned_cart is None else "cart_destination_mismatch")
                     return self.phase
             if phase == "enter_lane":
                 self.traffic.release(self.name, "east")
             elif phase == "align_pick":
-                self.scanned_sku = scan(self.name, item=True, wide=self.handling == "tray")
+                wide = self.handling == "tray"
+                self.scanned_sku = scan(self.name, item=True, wide=wide)
+                if self.scanned_sku is None:
+                    self.scanned_sku = scan(self.name, item=True, wide=not wide)
                 if self.scanned_sku != self.unit["sku"]:
                     self.change("item_unreadable" if self.scanned_sku is None else "item_mismatch")
                     return self.phase
@@ -520,14 +531,19 @@ def run(
     order=None,
     battery_percent=(100.0, 100.0),
     destination="A",
+    catalog=CATALOG,
+    cart_no=0,
+    dispatch_policy="queue",
 ):
+    if dispatch_policy not in ("queue", "nearest"):
+        raise ValueError("Unknown dispatch policy")
     if destination not in CART_OFFSETS:
         raise ValueError("주문 목적지는 A 또는 B여야 합니다.")
     traffic = Traffic()
     cartons = [i for i in range(m.ngeom) if m.geom(i).name.startswith("unit") and m.geom(i).name[4:].isdigit()]
     if len(battery_percent) != 2:
         raise ValueError("R1과 R2의 초기 배터리 잔량을 각각 지정하세요.")
-    carriers = [Carrier(m, d, i, traffic, on_log, cartons, battery_percent[i], destination) for i in range(2)]
+    carriers = [Carrier(m, d, i, traffic, on_log, cartons, battery_percent[i], destination, catalog, cart_no) for i in range(2)]
     dock = carriers[0].dock
     roots = m.body_rootid[m.geom_bodyid]
     owners = np.zeros(m.ngeom, dtype=int)
@@ -541,7 +557,7 @@ def run(
     requested = Counter(order) if order is not None else Counter(u["sku"] for u in [*staged, *tasks])
     version = staged[0].get("packing_version", 0) if staged else packing_version(requested)
     manifest = (staged[0].get("packing_order") or {"PARTS": staged[0].get("packing_count", 4)}) if staged else requested
-    plan = cage_plan(manifest, version)
+    plan = cage_plan(manifest, version, catalog)
     trays = {m.geom(f"unit{u['id']}").id: f"unit{u['id']}" for u in [*stock, *tasks] if u["sku"] == "ROLL_TRAY"}
     cargo_geoms = {}
     for g in cartons:
@@ -555,17 +571,17 @@ def run(
         support = deck if slot.below is None else placements[slot.below][0]
         saved_xy = unit["packed_pose"][:2] if unit.get("packed_pose") else (slot.x, slot.y)
         placements[index] = (m.geom(f"unit{unit['id']}").id, support, dock + saved_xy)
-    blocked_slots = {(u["sector"], u["slot"]) for u in stock if u.get("misplaced_sku")}
+    blocked_slots = {(u["sector"], u["slot"]) for u in stock if (u.get("misplaced_sku") or u.get("label_unreadable"))}
     pending = [u for u in tasks if (u["sector"], u["slot"]) not in blocked_slots]
     assigned_ids = {u["id"] for u in tasks}
-    backups = [u for u in stock if u["sector"] and not u.get("misplaced_sku") and u["id"] not in assigned_ids]
+    backups = [u for u in stock if u["sector"] and not (u.get("misplaced_sku") or u.get("label_unreadable")) and u["id"] not in assigned_ids]
     misplacements = []
     concurrent = 0.0
     collisions = 0
     remaining = step_budget(timeout, m.opt.timestep)
     reader = reader or Reader()
-    item_reader = Reader(ITEM_MARKERS, ITEM_CODES)
-    package_reader = Reader(ITEM_MARKERS, ITEM_CODES, min_area=.009)
+    item_reader = Reader(ITEM_MARKERS, item_codes(catalog))
+    package_reader = Reader(ITEM_MARKERS, item_codes(catalog), min_area=.009)
     cart_reader = CartQRReader()
     mujoco.mj_forward(m, d)
     cart = CartTransfer(m, d, carriers[0], on_log)
@@ -577,7 +593,7 @@ def run(
         loaded.update(u["sku"] for u in staged)
         bottom_geoms = {g for g, support, _ in placements.values() if support == deck}
         load = weighing_deck(m, d, supports, bottom_geoms)
-        expected = sum(CATALOG[sku].mass * n for sku, n in loaded.items()) * abs(m.opt.gravity[2])
+        expected = sum(catalog[sku].mass * n for sku, n in loaded.items()) * abs(m.opt.gravity[2])
         offset = d.geom_xpos[deck, :2] - dock
         stable = all(seated(m, d, g, s, target + offset) for g, s, target in placements.values())
         stable = stable and all(inside_tray(d, trays[g]) and roll_supported(m, d, trays[g])
@@ -601,6 +617,7 @@ def run(
             "both_moving_s": round(concurrent, 2),
             "waiting_s": {c.name: round(c.wait_s, 2) for c in carriers},
             "verified_packages": len(staged) + len(verified),
+            "dispatch_policy": dispatch_policy,
             "packing_version": version,
             "batteries": {c.name: c.battery.report() for c in carriers},
             "misplacements": misplacements,
@@ -626,17 +643,9 @@ def run(
                     "angular_speed_rad_s": round(float(np.linalg.norm(speed[3:])), 3),
                 }
             if reason in ("cart_qr_unreadable", "cart_destination_mismatch", "cart_brake_unsecured") and failed_robot.unit:
-                report["refused_load"] = dict(unit=failed_robot.unit["id"], expected=destination,
+                report["refused_load"] = dict(unit=failed_robot.unit["id"], expected=failed_robot.cart_id,
                                               scanned=failed_robot.scanned_cart,
                                               grip_engaged=failed_robot.holding())
-        if failed_robot and reason == "item_unreadable":
-            report["refused_pick"] = {
-                "robot": failed_robot.name,
-                "sector": failed_robot.tag,
-                "slot": failed_robot.unit["slot"],
-                "expected_sku": failed_robot.unit["sku"],
-                "scanned_sku": failed_robot.scanned_sku,
-            }
         return report, list(verified.values())
 
     def robot_contacts():
@@ -717,7 +726,11 @@ def run(
             for c in carriers:
                 if cart.phase or cart.station != "P-01" or c.phase != "parked" or not pending:
                     continue
-                index, unit = next_pick(plan, placements, occupied, pending, c.rejected_sku)
+                candidates = pending
+                if dispatch_policy == "nearest":
+                    candidates = sorted(pending, key=lambda u: pickup_distance(c.home, u["sector"]))
+                index, unit = next_pick(plan, placements, occupied, candidates, c.rejected_sku,
+                                        prefer_pending_order=dispatch_policy == "nearest")
                 if index is None:
                     continue
                 pending.remove(unit)
@@ -757,7 +770,7 @@ def run(
                 if c.phase in ("dock_pallet", "lower") and (not cart.secured() or d.eq_active[cart.hitch]):
                     return result("cart_brake_unsecured", c)
                 error = cart.command(dt) if towing_job else c.command(dt, scan)
-                if error == "item_mismatch":
+                if error in ("item_mismatch", "item_unreadable"):
                     blocked_slots.add((c.tag, c.unit["slot"]))
                     misplacements.append(
                         {

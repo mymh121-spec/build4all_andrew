@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Warehouse dispatch lab</title>
+<style>
+:root{color-scheme:light;--ink:#193c37;--green:#176352;--line:#cad8cd;--paper:#fffef9}
+*{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:var(--ink);font:1rem/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:24px clamp(14px,4vw,40px) 60px}nav{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+nav label{margin-left:auto}a{color:#155849}h1{font-size:clamp(2rem,6vw,3.5rem);line-height:1.1;margin:36px 0 16px}
+h2,h3{line-height:1.3}h2{margin:0 0 10px}section{background:var(--paper);border:1px solid var(--line);border-radius:12px;margin:18px 0;padding:clamp(14px,3vw,24px)}
+label{display:inline-block;margin:4px 10px 6px 0}button,select{font:inherit;padding:6px 10px;border:1px solid #739386;border-radius:5px}
+button{background:var(--green);color:white;font-weight:650;cursor:pointer}button:disabled{background:#dce4dd;color:#52605a;cursor:default}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.held{background:#fff0d4}.loaded{background:#dcefe4}.message{font-weight:650}.summary{font-variant-numeric:tabular-nums}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #986320;outline-offset:2px}
+</style></head><body><main>
+<nav><a href="./" data-i="demo"></a><a href="shipping-orders.html" data-i="form"></a><label><span data-i="language"></span> <select id="language"><option value="en">English</option><option value="ko">한국어</option></select></label></nav>
+<h1 data-i="title"></h1><p data-i="intro"></p>
+<section><h2 data-i="normal"></h2><div id="baseline"></div></section>
+<section><h2 data-i="predict"></h2>
+<label><span data-i="condition"></span> <select id="mode"><option value="blank" data-i="blank"></option><option value="swapped" data-i="swapped"></option></select></label>
+<label><span data-i="who"></span> <select id="guess"><option value="" data-i="choose"></option><option value="both" data-i="both"></option><option value="peer" data-i="peer"></option><option value="stop" data-i="stop"></option></select></label>
+<button id="reveal" disabled data-i="check"></button>
+<div id="result" hidden><p id="feedback" class="message" role="status"></p><div id="changed"></div></div></section>
+<section id="recovery" hidden><h2 data-i="recover"></h2><p data-i="heldOrder"></p>
+<label><span data-i="next"></span> <select id="action"><option value="" data-i="choose"></option><option value="restart" data-i="restart"></option><option value="correct" data-i="correctAction"></option><option value="dispatch" data-i="sendShort"></option></select></label>
+<button id="tryAction" disabled data-i="checkAction"></button><p id="actionReply" role="status"></p><div id="recovered" hidden></div></section>
+<section id="compare"><h2 data-i="compare"></h2><p data-i="experiment"></p>
+<button id="showCompare" aria-expanded="false" aria-controls="policyResults" data-i="compareBtn"></button><div id="policyResults" hidden></div></section>
+<p data-i="source"></p></main>
+<script type="application/json" id="data">{"normal": {"reads": [{"t_s": 92.92, "robot": "R1", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": "PARTS", "scanned_cart": "A", "phase": "withdraw"}, {"t_s": 152.12, "robot": "R2", "sector": "3-R-2-1", "tag": "3-R-2-1", "unit": 3, "sku": "SUPPLIES", "scanned_sku": "SUPPLIES", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 1, "scanned_sku": "PARTS", "scanned_cart_id": "A", "robot": "R1"}, {"unit": 3, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R2"}], "count": 2, "missing": {}, "cart": "A", "station": "outbound", "moves": [{"from": "P-01", "to": "outbound", "robot": "R1", "packages": 2, "doors_locked": true, "distance_m": 3.8, "t_s": 228.92}], "time": 251.52, "waits": {"R1": 0.0, "R2": 67.0}, "contacts": 0}, "blank": {"reads": [{"t_s": 35.21, "robot": "R1", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": null, "scanned_cart": null, "phase": "item_unreadable"}, {"t_s": 115.85, "robot": "R2", "sector": "3-R-2-1", "tag": "3-R-2-1", "unit": 3, "sku": "SUPPLIES", "scanned_sku": "SUPPLIES", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 3, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R2"}], "count": 1, "missing": {"PARTS": 1}, "cart": "A", "station": "holding", "moves": [{"from": "P-01", "to": "holding", "robot": "R1", "packages": 1, "doors_locked": true, "distance_m": 3.149, "t_s": 188.7}], "time": 210.83, "waits": {"R1": 0.0, "R2": 17.8}, "contacts": 0}, "swapped": {"reads": [{"t_s": 35.01, "robot": "R1", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": "ROLL_TRAY", "scanned_cart": null, "phase": "item_mismatch"}, {"t_s": 115.74, "robot": "R2", "sector": "3-R-2-1", "tag": "3-R-2-1", "unit": 3, "sku": "SUPPLIES", "scanned_sku": "SUPPLIES", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 3, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R2"}], "count": 1, "missing": {"PARTS": 1}, "cart": "A", "station": "holding", "moves": [{"from": "P-01", "to": "holding", "robot": "R1", "packages": 1, "doors_locked": true, "distance_m": 3.15, "t_s": 187.17}], "time": 209.05, "waits": {"R1": 0.0, "R2": 17.8}, "contacts": 0, "recovery": {"reads": [{"t_s": 132.84, "robot": "R1", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": "PARTS", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 3, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R2"}, {"unit": 1, "scanned_sku": "PARTS", "scanned_cart_id": "A", "robot": "R1"}], "count": 2, "missing": {}, "cart": "A", "station": "outbound", "moves": [{"from": "P-01", "to": "holding", "robot": "R1", "packages": 1, "doors_locked": true, "distance_m": 3.15, "t_s": 187.17}, {"from": "holding", "to": "P-01", "robot": "R1", "packages": 1, "doors_locked": true, "distance_m": 3.15, "t_s": 31.85}, {"from": "P-01", "to": "outbound", "robot": "R1", "packages": 2, "doors_locked": true, "distance_m": 3.799, "t_s": 204.61}], "time": 227.36, "waits": {"R1": 0.0, "R2": 0.0}, "contacts": 0}}, "comparison": {"queue": {"reads": [{"t_s": 106.25, "robot": "R1", "sector": "4-R-2-1", "tag": "4-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": "PARTS", "scanned_cart": "A", "phase": "withdraw"}, {"t_s": 164.17, "robot": "R2", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 2, "sku": "SUPPLIES", "scanned_sku": "SUPPLIES", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 1, "scanned_sku": "PARTS", "scanned_cart_id": "A", "robot": "R1"}, {"unit": 2, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R2"}], "count": 2, "missing": {}, "cart": "A", "station": "outbound", "moves": [{"from": "P-01", "to": "outbound", "robot": "R1", "packages": 2, "doors_locked": true, "distance_m": 3.8, "t_s": 242.87}], "time": 265.62, "waits": {"R1": 0.0, "R2": 74.41}, "contacts": 0}, "nearest": {"reads": [{"t_s": 82.31, "robot": "R1", "sector": "1-R-2-1", "tag": "1-R-2-1", "unit": 2, "sku": "SUPPLIES", "scanned_sku": "SUPPLIES", "scanned_cart": "A", "phase": "withdraw"}, {"t_s": 160.24, "robot": "R2", "sector": "4-R-2-1", "tag": "4-R-2-1", "unit": 1, "sku": "PARTS", "scanned_sku": "PARTS", "scanned_cart": "A", "phase": "withdraw"}], "shipments": [{"unit": 2, "scanned_sku": "SUPPLIES", "scanned_cart_id": "A", "robot": "R1"}, {"unit": 1, "scanned_sku": "PARTS", "scanned_cart_id": "A", "robot": "R2"}], "count": 2, "missing": {}, "cart": "A", "station": "outbound", "moves": [{"from": "P-01", "to": "outbound", "robot": "R1", "packages": 2, "doors_locked": true, "distance_m": 3.8, "t_s": 238.19}], "time": 260.66, "waits": {"R1": 0.0, "R2": 51.66}, "contacts": 0}}}</script>
+<script>
+"use strict";
+const evidence=JSON.parse(document.getElementById("data").textContent);
+const words={
+ en:{
+  demo:"Demo video",form:"Order form (Korean)",language:"Language",title:"The shelf is right. Should the robot pick?",
+  intro:"R1 is assigned one PARTS box at 1-R-2-1. R2 is assigned one SUPPLIES box at 3-R-2-1. Both are going to cart A.",
+  normal:"Read a successful order",predict:"Change one shelf and predict the outcome",condition:"R1 shelf",
+  blank:"Cover the item label",swapped:"Swap the box with a roll tray",who:"Who loads an item?",choose:"Choose an answer",
+  both:"R1 and R2",peer:"R2 only",stop:"Both stop",check:"Check against the camera reads",
+  right:"Correct.",again:"Look at both robots' records.",observedBlank:"R1 could read the shelf address but could not identify the item after two camera views. It held the slot.",
+  observedSwap:"R1 expected PARTS and read ROLL_TRAY. It left the tray on the shelf.",peerLoaded:"R2 read SUPPLIES and loaded it onto cart A.",
+  held:"Slot held",loaded:"Load confirmed",unknown:"Unreadable",labels:["Time (s)","Robot","Shelf read","Ordered","Item read","Cart read","Decision"],
+  count:"Loaded",missing:"Still needed",none:"None",place:"Cart location",holding:"Holding bay",outbound:"Outbound",contacts:"Robot contacts",
+  recover:"Recover the held order",heldOrder:"Cart A already contains R2’s box. PARTS is still due. How should the operator complete this order?",
+  next:"Next action",restart:"Create a new order for both boxes",correctAction:"Check and correct the shelf, release the hold and resume the same order",
+  sendShort:"Mark the one-box cart complete",checkAction:"Try this action",retryRestart:"This cart already has a verified box. Use its saved order to pick the missing unit.",
+  retryShort:"The order still needs one PARTS box. Check the shelf and try again.",fixed:"The operator restored the box and tray to their registered slots, then released the hold. The resumed robot verified PARTS again.",
+  same:"Same cart",trip:"Cart trip",units:"Unique unit IDs shipped",already:"Submitting the completed order again produced zero new shipments.",
+  compare:"Compare two dispatch policies",experiment:"Both runs start from copies of the same inventory, with both batteries at 100% and cart A at P-01. One PARTS box is in aisle 4 and one SUPPLIES box is in aisle 1. Which policy finishes first?",
+  compareBtn:"Compare measured runs",policyHeaders:["Policy","R1 pick","R2 pick","Finish (s)","R1 wait (s)","R2 wait (s)","Loaded","Contacts"],
+  queue:"Existing queue",nearest:"Nearest eligible pick",interpret:"Waiting includes time spent requesting shared zones. The nearest policy estimates travel to the shelf via the crossing and gate. Both runs apply the same traffic and packing rules.",
+  source:"Times are MuJoCo simulation seconds. Camera events record shelf, product and cart reads. Shipment totals and unit IDs come from SQLite."
+ },
+ ko:{
+  demo:"시연 영상",form:"출고 주문표",language:"언어",title:"선반 주소가 맞으면 집어도 될까?",
+  intro:"R1은 1-R-2-1에서 부품 상자(PARTS) 한 개를, R2는 3-R-2-1에서 소모품(SUPPLIES) 한 개를 가져와 A행 카트에 싣습니다.",
+  normal:"정상 주문의 판독 기록",predict:"한 칸의 조건을 바꾸고 예측하기",condition:"R1 선반",
+  blank:"품목 라벨 가리기",swapped:"상자와 원통 트레이 맞바꾸기",who:"누가 물건을 실을까요?",choose:"선택하세요",
+  both:"R1과 R2",peer:"R2만",stop:"둘 다 멈춤",check:"카메라 판독과 대조",
+  right:"맞았습니다.",again:"두 로봇의 기록을 함께 보세요.",observedBlank:"R1은 선반 주소를 읽었지만 두 카메라로도 품목을 확인할 수 없어 그 칸을 보류했습니다.",
+  observedSwap:"R1은 PARTS를 주문받았는데 ROLL_TRAY를 읽어 트레이를 선반에 남겼습니다.",peerLoaded:"R2는 SUPPLIES를 판독하고 A행 카트에 실었습니다.",
+  held:"칸 보류",loaded:"적재 확인",unknown:"판독 불가",labels:["시간(초)","로봇","선반 판독","주문 품목","품목 판독","카트 판독","결과"],
+  count:"적재 수량",missing:"미피킹",none:"없음",place:"카트 위치",holding:"보관장",outbound:"출고장",contacts:"로봇 간 접촉",
+  recover:"보관한 주문 복구하기",heldOrder:"A행 카트에는 R2가 실은 소모품이 있고, 부품 상자 한 개가 부족합니다. 어떻게 주문을 마칠까요?",
+  next:"다음 작업",restart:"두 상자를 모두 새 주문으로 등록",correctAction:"선반을 확인·정정하고 보류를 해제한 뒤 같은 주문 재개",
+  sendShort:"한 개만 실린 카트를 완료 처리",checkAction:"작업 선택 확인",retryRestart:"이 카트에는 이미 확인된 상자가 있습니다. 저장된 주문을 불러와 부족한 물건만 집어 보세요.",
+  retryShort:"부품 상자 한 개가 아직 필요합니다. 선반 확인부터 다시 시도해 보세요.",fixed:"작업자가 상자와 트레이를 등록된 칸에 돌려놓고 보류를 해제했습니다. 재개한 로봇이 PARTS를 다시 판독했습니다.",
+  same:"같은 카트",trip:"이송 경로",units:"출고한 개체 번호",already:"완료된 주문을 다시 실행했을 때 추가 출고는 0개였습니다.",
+  compare:"두 로봇의 배차 방식 비교",experiment:"같은 재고를 복제해 두 로봇의 배터리 100%, 카트 A의 위치 P-01로 시작합니다. 부품 상자는 4번 통로, 소모품은 1번 통로에 한 개씩 있습니다. 어느 방식이 먼저 마칠까요?",
+  compareBtn:"측정 결과 비교",policyHeaders:["배차","R1 피킹","R2 피킹","완료(초)","R1 대기(초)","R2 대기(초)","적재","접촉"],
+  queue:"기존 작업 순서",nearest:"가까운 작업 우선",interpret:"대기시간은 공유 구간을 요청하며 기다린 시간입니다. 가까운 작업 우선 방식은 교차로와 통로 입구를 거쳐 선반까지 가는 거리를 계산합니다. 두 실행에는 같은 통행·적재 규칙을 적용했습니다.",
+  source:"시간은 MuJoCo의 모의 시간입니다. 선반·품목·카트 판독은 카메라 기록에서, 출고 수량과 개체 번호는 SQLite에서 가져왔습니다."
+ }
+};
+const el=id=>document.getElementById(id);
+const params=new URLSearchParams(location.search);
+el("language").value=(params.get("lang") || navigator.language).startsWith("ko")?"ko":"en";
+let answered=false, attempted=false, compared=false;
+function table(headers, rows, classes=[]){
+ const wrapper=document.createElement("div"), t=document.createElement("table");
+ wrapper.className="scroll";wrapper.append(t);
+ const head=t.createTHead().insertRow();
+ for(const name of headers){const th=document.createElement("th");th.scope="col";th.textContent=name;head.append(th)}
+ const body=t.createTBody();
+ rows.forEach((row,i)=>{const tr=body.insertRow();tr.className=classes[i]||"";for(const value of row)tr.insertCell().textContent=value});
+ return wrapper;
+}
+function paragraph(s){const p=document.createElement("p");p.textContent=s;return p}
+function showRun(target,data,t,highlight=false){
+ const missing=Object.entries(data.missing).map(([sku,n])=>sku+" × "+n).join(", ")||t.none;
+ const summary=[t.count+" "+data.count,t.missing+" "+missing,t.place+" "+t[data.station],t.contacts+" "+data.contacts].join(" · ");
+ const rows=data.reads.map(e=>[e.t_s,e.robot,e.tag,e.sku,e.scanned_sku||t.unknown,e.scanned_cart||"—",e.phase==="withdraw"?t.loaded:t.held]);
+ const classes=highlight?data.reads.map(e=>e.phase==="withdraw"?"loaded":"held"):[];
+ target.replaceChildren(paragraph(summary),table(t.labels,rows,classes));
+}
+function render(){
+ const lang=el("language").value, t=words[lang], mode=el("mode").value, run=evidence[mode];
+ document.documentElement.lang=lang;document.title=t.title;
+ for(const node of document.querySelectorAll("[data-i]"))node.textContent=t[node.dataset.i];
+ showRun(el("baseline"),evidence.normal,t);
+ el("reveal").disabled=!el("guess").value;el("result").hidden=!answered;
+ if(answered){
+  el("feedback").textContent=[el("guess").value==="peer"?t.right:t.again,mode==="blank"?t.observedBlank:t.observedSwap,t.peerLoaded].join(" ");
+  showRun(el("changed"),run,t,true);
+ }
+ el("recovery").hidden=!answered || mode!=="swapped";
+ el("tryAction").disabled=!el("action").value;
+ const choice=el("action").value, fixed=attempted && choice==="correct";
+ el("actionReply").textContent=attempted?({restart:t.retryRestart,dispatch:t.retryShort,correct:t.fixed})[choice]:"";
+ el("recovered").hidden=!fixed;
+ if(fixed){
+  const resumed=evidence.swapped.recovery;
+  showRun(el("recovered"),resumed,t,true);
+  const legs=resumed.moves.slice(run.moves.length);
+  const route=[run.station,...legs.map(leg=>leg.to)].map(place=>t[place]||place).join(" → ");
+  const ids=resumed.shipments.map(r=>r.scanned_sku+" #"+r.unit).join(", ");
+  el("recovered").append(paragraph(t.same+" "+resumed.cart+" · "+t.trip+" "+route),paragraph(t.units+" · "+ids),paragraph(t.already));
+ }
+ el("policyResults").hidden=!compared;el("showCompare").setAttribute("aria-expanded",String(compared));
+ if(compared){
+  const rows=Object.entries(evidence.comparison).map(([policy,d])=>{
+   const pick=robot=>d.reads.filter(e=>e.robot===robot).map(e=>e.tag).join(", ")||"—";
+   return [t[policy],pick("R1"),pick("R2"),d.time,d.waits.R1,d.waits.R2,d.count,d.contacts];
+  });
+  el("policyResults").replaceChildren(table(t.policyHeaders,rows),paragraph(t.interpret));
+ }
+}
+function resetAnswer(){answered=false;attempted=false;el("action").value="";render()}
+el("mode").onchange=()=>{el("guess").value="";resetAnswer()};
+el("guess").onchange=resetAnswer;el("language").onchange=render;
+el("reveal").onclick=()=>{answered=true;render()};
+el("action").onchange=()=>{attempted=false;render()};
+el("tryAction").onclick=()=>{attempted=true;render()};
+el("showCompare").onclick=()=>{compared=!compared;render()};
+render();
+</script></body></html>

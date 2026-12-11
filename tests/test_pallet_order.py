@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "twin"))
 from pallet_order import build_cell, load_order, run
 
-ORDERS = ROOT / "examples/shipping-orders.json"
+ORDERS = ROOT / "examples/pallet-orders.json"
 DAY = "2027-03-03"
 
 
@@ -36,6 +36,16 @@ class ShippingTest(unittest.TestCase):
             self.assertEqual(load_order(path, "2027-03-04"), {"PARTS": 3})
             with self.assertRaisesRegex(ValueError, "no order"):
                 load_order(path, "2027-03-05")
+
+    def test_destination_orders_require_fleet_before_simulation(self):
+        from pallet_order import load_orders
+        path = ROOT / "examples/shipping-orders.json"
+        orders = load_orders(path, by_destination=True)
+        for day, route in orders:
+            with self.subTest(destination=route):
+                with self.assertRaisesRegex(ValueError, "--stock-db"):
+                    load_order(path, day)
+        self.assertEqual({route for _, route in orders}, {"A", "B"})
 
     def test_invalid_orders(self):
         with tempfile.TemporaryDirectory() as tmp:

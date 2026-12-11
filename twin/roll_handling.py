@@ -18,7 +18,7 @@ def add_roll(body, name, item, *, radius, length, mass):
                   friction=[1.3, .003, .0002])
 
 
-def add_chocks(parent, x, y, surface, *, along_y, prefix=""):
+def add_chocks(parent, x, y, surface, *, along_y, prefix="", tray=False):
     # Two rails and end stops leave the cylinder in contact with the load-bearing deck.
     side = .037 if along_y else .030
     end = ROLL_BAY_LENGTH / 2 - .003 if along_y else .088
@@ -26,8 +26,10 @@ def add_chocks(parent, x, y, surface, *, along_y, prefix=""):
     for i, (along, across, length, width) in enumerate([*rails, (-end, 0, .003, side), (end, 0, .003, side)]):
         dx, dy = (across, along) if along_y else (along, across)
         sx, sy = (width, length) if along_y else (length, width)
+        # A carried tray tilts during docking. Its end walls extend above the axle.
+        half_height = .026 if tray and i >= len(rails) else .007
         parent.add_geom(name=prefix + str(i) if prefix else "", type=BOX,
-                        pos=[x + dx, y + dy, surface + .007], size=[sx, sy, .007],
+                        pos=[x + dx, y + dy, surface + half_height], size=[sx, sy, half_height],
                         rgba=[.28, .39, .37, 1], mass=0)
 
 
@@ -36,7 +38,7 @@ def add_tray(parent, body, name, xy, surface, yaw, parked, saved_pose):
                   mass=0, rgba=[.34, .72, .65, 1])
     body.add_geom(type=BOX, pos=[0, -.028, .034], size=[.016, .007, .030],
                   mass=0, rgba=[.34, .72, .65, 1])
-    add_chocks(body, 0, ROLL_Y, .006, along_y=False)
+    add_chocks(body, 0, ROLL_Y, .006, along_y=False, tray=True)
     local, relative = (saved_pose[:3], saved_pose[3:]) if saved_pose else ([0, ROLL_Y, .030], [1, 0, 0, 0])
     c, s = math.cos(yaw), math.sin(yaw)
     pose = [xy[0]+c*local[0]-s*local[1], xy[1]+s*local[0]+c*local[1], surface+.006+local[2]]

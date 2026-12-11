@@ -60,6 +60,16 @@ class PackingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_plan(maximum + 1, cage=cage)
 
+    def test_backfill_uses_three_rows_and_preserves_saved_layout(self):
+        from fleet_cargo import cage_plan, MIXED_VERSION
+        order = {"LONG_BOX": 3, "ROLL_TRAY": 1, "BARE_ROLL": 6, "PARTS": 1}
+        with self.assertRaises(ValueError):
+            cage_plan(order, 2)
+        slots = cage_plan(order, MIXED_VERSION)
+        self.assertEqual(len(slots), 11)
+        self.assertEqual([s.row for s in slots if s.sku == "PARTS"], [0])
+        self.assertAlmostEqual((slots[0].y + .11) - (slots[-1].y - .105), .68)
+
     def test_two_robots_finish_the_rear_row_before_reserving_the_next(self):
         plan = load_plan(32, cage=True)
         self.assertEqual(len({s.x for s in plan}), 4)

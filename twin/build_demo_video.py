@@ -60,33 +60,35 @@ def main():
                 count += 1
 
         try:
-            with Image.open(MEDIA / "warehouse-sphere.jpg") as image:
+            with Image.open(MEDIA / "four-aisles.jpg") as image:
                 hold(card("Warehouse robotics\nwithout a lab",
-                          "What tells a robot to stop before it hits a fallen box? Students can run this warehouse on a laptop and inspect what the controller measured.",
-                          "BUILD 4 ALL  /  Warehouse digital twin", image), 8)
-            clip("four-aisles.mp4", 2, 10)
-            clip("four-aisles.mp4", 42, 6)
-            with closing(frames("obstacle-stop.mp4", 0, 1)) as first:
-                image = Image.frombytes("RGB", SIZE, next(first)).crop((24, 82, 930, 630))
-            hold(card("Change the starting\nposition of one box",
-                      "The same patrol runs again. This time the center of mass starts beyond the edge of a 2.5 m shelf. Gravity takes over.",
-                      "python twin/run_warehouse.py --four-aisles\n--rack-height-m 2.5 --cargo-layout fall\n--replay-html patrol.html", image), 8)
-            clip("obstacle-stop.mp4", 0, 9.45)
-            with Image.open(MEDIA / "patrol-replay.jpg") as image:
-                replay = Image.new("RGB", SIZE, "#17232c")
-                replay.paste(ImageOps.contain(image, (950, 685)), (0, 19))
-                draw = ImageDraw.Draw(replay)
-                draw.multiline_text((965, 126), "Replay the stop", font=ImageFont.load_default(size=31), fill="white")
-                draw.multiline_text((965, 212), "Two rows of range rays\nscan ahead of the base.\n\nBraking began at 43 cm.\nThe final gap was 31 cm.\n\nScrub the offline report\nto compare the route,\nlift and cargo readings.",
-                                    font=ImageFont.load_default(size=21), spacing=6, fill="#d4e8de")
-                hold(replay.tobytes(), 9)
-            clip("bread-tray-transfer.mp4", 15, 7)
-            clip("bread-tray-transfer.mp4", 26, 9)
-            clip("sphere-carry.mp4", 13, 12)
-            with Image.open(MEDIA / "bread-tray.jpg") as image:
-                hold(card("A classroom\nexperiment",
-                          "Predict what changes when the box starts 5 cm over the edge. Run the same controller and compare support force, overhang and stopping distance in the log.",
-                          "Python + MuJoCo   |   Offline HTML replay\nG1 upper body from Unitree / MuJoCo Menagerie", image.crop((576, 0, 1152, 342))), 9)
+                          "How can students test a warehouse robot when they have no robot to borrow? Change a shipping order, then inspect what each camera actually read.",
+                          "Python + MuJoCo   /   OpenCV + SQLite", image), 7)
+            for stage, caption in (("before", "Choose March 5 and destination B."),
+                                   ("after", "Order two long boxes, a tray and a loose roll.")):
+                with Image.open(MEDIA / f"order-{stage}.jpg") as image:
+                    page = Image.new("RGB", SIZE, "#132824")
+                    shot = ImageOps.contain(image, (1220, 632))
+                    page.paste(shot, ((SIZE[0] - shot.width) // 2, 6))
+                    ImageDraw.Draw(page).text((46, 648), caption, fill="white",
+                                              font=ImageFont.load_default(size=30))
+                    hold(page.tobytes(), 4)
+            clip("mixed-dispatch.mp4", 7, 12)
+            clip("mixed-dispatch.mp4", 36, 8)
+            with Image.open(MEDIA / "item-mismatch.png") as image:
+                hold(card("Change one shelf", "In a separate run, the shelf address matches, but the item tag reads SUPPLIES instead of PARTS. Predict what each robot will do.",
+                          "Controlled experiment   /   March 3", image), 7)
+            clip("item-mismatch.mp4", 12, 11)
+            with Image.open(MEDIA / "roll-cage.png") as image:
+                hold(card("Back to the\nMarch 5 order",
+                          "Each load needs the correct destination QR. Watch the Cart QR readings, the door latches and the final count at outbound.",
+                          "Order B   /   Four items", image), 6)
+            clip("mixed-dispatch.mp4", 55, 6)
+            clip("mixed-dispatch.mp4", 67, 6)
+            clip("mixed-dispatch.mp4", 78, 6)
+            with Image.open(MEDIA / "item-mismatch.png") as image:
+                hold(card("Check the prediction", "Students can compare the shelf and item scans, robot contacts and verified loads. SQLite preserves held stock and outstanding quantities for the next run.",
+                          "Classroom exercise   /   Simulation measurements", image), 7)
         finally:
             writer.close()
         if count_frames_and_secs(str(pending))[0] != count or count > 180 * FPS:
