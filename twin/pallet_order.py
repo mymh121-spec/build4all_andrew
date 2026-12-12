@@ -12,9 +12,9 @@ import mujoco
 import numpy as np
 from aisle_layout import AISLE_Y
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X, build
-from fleet_cargo import PRODUCTS
+from fleet_cargo import PRODUCTS, check_load_limit, payload_kg
 from packing import BOX_HALF, CAGE_CAPACITY, PALLET_CAPACITY, load_plan, packed_load_fits
-from simulation import check_state, step_budget
+from simulation import above_load_limit, check_state, step_budget, supported_kg
 from tray_transfer import normal_force
 
 
@@ -41,7 +41,7 @@ class OrderFormatError(ValueError):
     """출고 주문표를 읽을 수 없는 형식이다."""
 
 
-def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False, products=PRODUCTS):
+def load_order_sheet(path, *, ship_date=None, demo_stock=False, by_destination=False, products=PRODUCTS, max_load_kg=None):
     def iso(value):
         if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
             raise ValueError("ship_date must be YYYY-MM-DD")
@@ -52,6 +52,11 @@ def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False,
     orders = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     if not isinstance(orders, dict) or not isinstance(orders.get("orders"), list):
         raise OrderFormatError("orders must be an array")
+    if max_load_kg is not None:
+        check_load_limit(max_load_kg)
+    if "max_load_kg" in orders:
+        sheet_limit = check_load_limit(orders["max_load_kg"])
+        max_load_kg = sheet_limit if max_load_kg is None else min(sheet_limit, max_load_kg)
     daily = {}
     catalog = products if by_destination else CATALOG
     for order in orders["orders"]:
@@ -83,8 +88,15 @@ def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False,
         capacity = PALLET_CAPACITY if demo_stock and not by_destination else CAGE_CAPACITY
         if not by_destination and quantities.total() > capacity:
             raise ValueError(f"P-01 capacity is {capacity} packages")
+        if not by_destination and max_load_kg is not None and payload_kg(quantities, catalog) > max_load_kg:
+            raise OrderFormatError(f"{day} 화물 {payload_kg(quantities, catalog):g} kg이 팔레트 허용 하중 {max_load_kg:g} kg을 초과합니다.")
         manifests[day] = dict(sorted(quantities.items(), key=lambda item: -catalog[item[0]].mass))
-    return manifests
+    return manifests, max_load_kg
+
+
+def load_orders(path, *, ship_date=None, demo_stock=False, by_destination=False, products=PRODUCTS):
+    return load_order_sheet(path, ship_date=ship_date, demo_stock=demo_stock,
+                            by_destination=by_destination, products=products)[0]
 
 
 def load_order(path, ship_date, *, demo_stock=True):
@@ -146,8 +158,11 @@ def add_grip(spec, unit, tool, name):
                       objtype=mujoco.mjtObj.mjOBJ_SITE, name1=tool, name2=unit+"_top")
 
 
-def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame=None):
+def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame=None, max_load_kg=None):
     """실제 접촉을 확인해 흡착을 켜고, 해제 후 지지 상태가 안정되어야 한 개를 집계한다."""
+    planned_kg = payload_kg(order, CATALOG)
+    if max_load_kg is not None and planned_kg > check_load_limit(max_load_kg):
+        raise ValueError(f"화물 {planned_kg:g} kg이 팔레트 허용 하중 {max_load_kg:g} kg을 초과합니다.")
     wheels = [[model.actuator(f"drive_{side}{i}").id for i in range(len(WHEEL_X))] for side in ("L", "R")]
     pad = model.geom("pick_pad").id
     face = data.site("tool_face")
@@ -186,6 +201,8 @@ def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame
                 result=event,
                 t_s=round(data.time, 3) if math.isfinite(data.time) else None,
                 requested=order,
+                planned_load_kg=planned_kg,
+                max_load_kg=max_load_kg,
                 loaded={k: delivered[k] for k in order},
                 **extra,
             )
@@ -286,7 +303,7 @@ def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame
                     (
                         mujoco.mjtFont.mjFONT_SHADOW,
                         mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                        f"{ship_date}  |  {item.location} -> P-01\n{unit}   {phase}   {number}/{len(queue)}",
+                        f"{ship_date}  |  {item.location} -> P-01   Plan {planned_kg:g} kg\n{unit}   {phase}   {number}/{len(queue)}",
                         "",
                     )
                 )
@@ -323,7 +340,9 @@ def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame
             supported.add(g)
             delivered[sku] += 1
     load = sum(normal_force(model, data, g, deck) for g, s, _ in placements if s == deck)
-    weight = sum(CATALOG[k].mass * n for k, n in order.items()) * abs(model.opt.gravity[2])
+    weight = planned_kg * abs(model.opt.gravity[2])
+    actual_kg = supported_kg(load, model.opt.gravity[2])
+    overloaded = above_load_limit(actual_kg, max_load_kg)
     in_stock = {
         sku: sum(
             bool(
@@ -336,6 +355,7 @@ def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame
     }
     passed = (
         delivered == order
+        and not overloaded
         and packed_load_fits(model, data, deck, ((s.layer, g) for s, (g, _, _) in zip(plan, placements)),
                              model.geom_size[deck, :2])
         and abs(load - weight) < 0.10 * weight
@@ -344,6 +364,9 @@ def run(model, data, order, ship_date, timeout, *, on_log, viewer=None, on_frame
     phase = "pallet_check"
     emit(
         "passed" if passed else "unstable_load",
+        pallet_load_kg=actual_kg,
+        load_limit_exceeded=overloaded,
+        expected_load_kg=planned_kg,
         pallet_load_n=round(float(load), 3),
         expected_load_n=round(weight, 3),
         remaining_stock=in_stock,

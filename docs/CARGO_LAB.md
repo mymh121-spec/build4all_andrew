@@ -54,7 +54,9 @@ python twin/run_warehouse.py --four-aisles --rack-height-m 2.5 --cargo-model pho
 python twin/run_warehouse.py --four-aisles --rack-height-m 2.5 --cargo-model examples/cargo/parcel.xml --replay-html parcel.html
 ```
 
-생성된 `parcel.html`을 브라우저로 열어 ‘화물 꼭대기’와 ‘수직 지지력’을 읽는다. 꼭대기의 예상값은 2.50 + 0.20 = **2.70 m**, 지지력은 0.75 × 9.81 ≈ **7.36 N**이다. 선반 높이 상한은 물건을 올리는 상판까지 적용된다. 3D 창에서 주행을 보려면 같은 명령 끝에 `--viewer`를 붙인다.
+생성된 `parcel.html`을 브라우저로 연다. 화물 꼭대기는 2.50 + 0.20 = **2.70 m**, 화물 질량과 안정 시 선반 하중은 각각 **0.750 kg**이다. 상판 높이 상한은 화물 꼭대기에는 적용되지 않는다. 3D 창에서 주행을 보려면 같은 명령 끝에 `--viewer`를 붙인다.
+
+화물 질량(`cargo_mass_kg`)은 모델에 입력한 값이다. 선반 하중(`cargo_load_kg`)은 화물이 상판에서 안정된 뒤 수직 지지력을 중력가속도로 나눠 보여준다. 떨어지는 동안이나 착지 직후에는 ‘—’로 표시한다. 충격을 조사할 때는 수직 지지력(`cargo_support_n`)을 N으로 확인한다.
 
 ## 2. 새 물건을 만들고 한 가지씩 바꾸기
 
@@ -70,6 +72,7 @@ python twin/run_warehouse.py --four-aisles --rack-height-m 2.5 --cargo-model exa
 | 확인할 값 | 원본 상자 중앙 | 1.50 kg 상자 중앙 | 1.50 kg 상자 돌출 |
 |---|---:|---:|---:|
 | 화물 꼭대기 | 2.70 m | 2.70 m | 2.70 m |
+| 안정 시 선반 하중 | 0.750 kg | 1.500 kg | 1.500 kg |
 | 수직 지지력 | 7.36 N | 14.72 N | 14.72 N |
 | 상판 가장자리 여유 | +12 cm | +12 cm | −5 cm |
 
@@ -83,7 +86,7 @@ python twin/run_warehouse.py --four-aisles --rack-height-m 2.5 --cargo-model exa
 <mesh name="carton_shape" file="carton.obj" scale="0.001 0.001 0.001"/>
 ```
 
-1. 먼저 아래 명령으로 종이팩을 올린다. `carton.html`에서 **꼭대기 2.76 m, 지지력 약 4.91 N**을 확인한다.
+1. 먼저 아래 명령으로 종이팩을 올린다. `carton.html`에서 **꼭대기 2.76 m, 안정 시 선반 하중 약 0.500 kg**을 확인한다.
 2. 내 CAD 모델을 가져오려면 바닥을 XY 평면에 놓고 Z축을 위로 두어 닫힌 삼각형 표면을 OBJ 또는 바이너리 STL로 내보낸다. `carton.xml`을 복사해 메시 옆에 저장하고 `file`을 내 파일명으로 바꾼다.
 3. 좌표가 mm면 세 축 배율을 `0.001`, cm면 `0.01`, m면 `1`로 쓴다. 질량은 XML의 `<geom mass="…">`에서 바꾼다. 상대 경로의 기준은 XML이 있는 폴더다.
 

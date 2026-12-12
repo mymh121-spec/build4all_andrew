@@ -4,6 +4,7 @@ import numpy as np
 
 from aisle_layout import AISLE_Y
 from cargo_model import projected_offsets
+from simulation import supported_kg
 
 
 class RackInspection:
@@ -26,14 +27,15 @@ class RackInspection:
         floor_z = data.geom_xpos[self.floor, 2]
         deck_height = data.geom_xpos[self.first_top, 2] + self.model.geom_size[self.first_top, 2] - floor_z
         row = dict(rack_height_m=float(deck_height), cargo_state="empty", cargo_rack=None, cargo_top_m=None, cargo_margin_m=None,
-                   cargo_support_n=0.0, cargo_x_m=None, cargo_y_m=None)
+                   cargo_mass_kg=None, cargo_load_kg=None, cargo_support_n=0.0, cargo_x_m=None, cargo_y_m=None)
         if self.box < 0:
             return row
         model = self.model
         pos = data.geom_xpos[self.box]
         rotation = data.geom_xmat[self.box].reshape(3, 3)
         low, high = projected_offsets(model, self.box, rotation)
-        row.update(cargo_state="unsupported", cargo_x_m=float(pos[0]), cargo_y_m=float(pos[1]),
+        row.update(cargo_state="unsupported", cargo_mass_kg=float(model.body_mass[self.body]),
+                   cargo_x_m=float(pos[0]), cargo_y_m=float(pos[1]),
                    cargo_top_m=float(pos[2] + high[2] - floor_z))
         loads = {}
         contacts = data.contact
@@ -70,11 +72,14 @@ class RackInspection:
         extent = np.maximum(abs(local + low), abs(local + high))
         margin = float(np.min((model.geom_size[surface] - extent)[:2]))
         row.update(cargo_rack=self.tops[surface], cargo_margin_m=margin)
+        settled = (abs(loads[surface] - self.weight) <= 0.1 * self.weight
+                   and np.linalg.norm(data.cvel[self.body, :3]) < 0.05
+                   and np.linalg.norm(data.cvel[self.body, 3:]) < 0.05)
+        if settled:
+            row["cargo_load_kg"] = supported_kg(loads[surface], model.opt.gravity[2])
         if margin < -0.001:
             row["cargo_state"] = "overhang"
-        elif (abs(loads[surface] - self.weight) <= 0.1 * self.weight
-              and np.linalg.norm(data.cvel[self.body, :3]) < 0.05
-              and np.linalg.norm(data.cvel[self.body, 3:]) < 0.05):
+        elif settled:
             row["cargo_state"] = "supported"
         else:
             row["cargo_state"] = "settling"

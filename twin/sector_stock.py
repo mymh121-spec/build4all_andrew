@@ -11,7 +11,8 @@ from functools import partial
 from html import escape
 from pathlib import Path
 
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version, read_product, split_carts, cart_label
+from fleet_cargo import (PRODUCTS as CATALOG, cage_plan, packing_version, read_product, split_carts,
+                         cart_label, payload_kg, check_load_limit)
 from pallet_order import DECK
 
 LEVEL_HEIGHTS = (DECK, 1.10, 2.00)
@@ -384,9 +385,13 @@ def verify_receipts(receipts, tasks, staged, available, rejected, complete, plan
     return loaded
 
 
-def cart_record(db, day, destination="A", cart_no=0):
+def dispatch_record(db, day, destination="A", cart_no=0):
     row = db.execute("SELECT result FROM dispatches WHERE day=? AND route=? AND cart_no=?", (day, destination, cart_no)).fetchone()
-    return json.loads(row[0]).get("cart", {}) if row else {}
+    return json.loads(row[0]) if row else {}
+
+
+def cart_record(db, day, destination="A", cart_no=0):
+    return dispatch_record(db, day, destination, cart_no).get("cart", {})
 
 
 def parked_cart_snapshot(db, day, active_route):
@@ -432,7 +437,12 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
         stock = snapshot(db)
         staged = pallet_units(db, day, destination, cart_no)
         version = staged[0]["packing_version"] if staged else packing_version(order)
-        plan = cage_plan(order, version, product_catalog(db))
+        catalog = product_catalog(db)
+        plan = cage_plan(order, version, catalog)
+        planned_kg = payload_kg(order, catalog)
+        max_load_kg = last.get("max_load_kg") if previous else None
+        if max_load_kg is not None and planned_kg > check_load_limit(max_load_kg):
+            raise ValueError(f"저장된 주문 {planned_kg:g} kg이 카트 허용 하중 {max_load_kg:g} kg을 초과합니다.")
         needed = Counter(order) - Counter(u["sku"] for u in staged)
         tasks = [] if park_only else choose_units(stock, needed, allow_short=True)
         legacy_docked = previous and (
@@ -446,6 +456,7 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
             return last
         else:
             report, receipts = {"result": "needs_review", "misplacements": []}, []
+        report.update(planned_load_kg=planned_kg, max_load_kg=max_load_kg)
         available = {u["id"]: u for u in stock if not (u.get("misplaced_sku") or u.get("label_unreadable"))}
         rejected = record_misplacements(db, day, report.get("misplacements", []), available)
         if report["result"] not in ("passed", "partial", "needs_review"):
@@ -532,8 +543,10 @@ def numbered_carts(db, route, parts):
 
 
 def run_orders(db, orders, simulate, on_result, *, include_deferred, by_destination=False,
-               numbered=False, cart_limit=32):
+               numbered=False, cart_limit=32, max_load_kg=None):
     """Persist every part before the first pick, then service new carts before backorders."""
+    if max_load_kg is not None:
+        check_load_limit(max_load_kg)
     if not by_destination:
         orders = {(day, "A"): order for day, order in orders.items()}
     with db:
@@ -554,11 +567,25 @@ def run_orders(db, orders, simulate, on_result, *, include_deferred, by_destinat
                     raise ValueError(f"{day} {route}행: 등록한 주문 수량과 일치하지 않습니다.")
                 requests.update(previous)
                 continue
-            parts = split_carts(order, catalog, cart_limit)
+            parts = split_carts(order, catalog, cart_limit, max_load_kg=max_load_kg)
             for number, part in numbered_carts(db, route, parts).items():
                 requests[day, route, number] = part
+                result = {"result": "queued", "planned_load_kg": payload_kg(part, catalog), "max_load_kg": max_load_kg}
                 db.execute("""INSERT INTO dispatches(day,route,cart_no,manifest,result)
-                           VALUES(?,?,?,?,?)""", (day, route, number, json.dumps(part), '{"result":"queued"}'))
+                           VALUES(?,?,?,?,?)""", (day, route, number, json.dumps(part), json.dumps(result)))
+        # Never repartition an existing cart. Check the whole batch before the first pick.
+        if max_load_kg is not None:
+            for key, (part, state) in stored.items():
+                if state == "passed" or (key not in requests and not include_deferred):
+                    continue
+                mass = payload_kg(part, catalog)
+                if mass > max_load_kg:
+                    label = cart_label(key[1], key[2])
+                    raise ValueError(f"{key[0]} {label}의 기존 배정 {mass:g} kg이 허용 하중 {max_load_kg:g} kg을 초과합니다.")
+                db.execute("""UPDATE dispatches SET result=json_set(result,'$.max_load_kg',?)
+                              WHERE day=? AND route=? AND cart_no=?
+                              AND coalesce(json_extract(result,'$.max_load_kg'),?) >= ?""",
+                           (max_load_kg, *key, max_load_kg, max_load_kg))
     queue = sorted(key for key in requests if key not in stored)
     queue.extend(key for key, (_, state) in stored.items()
                  if state == "queued" and (key in requests or include_deferred))
@@ -663,19 +690,26 @@ def write_report(db, path):
     cart_rows = []
     station_names = {"empty_bay": "빈 카트 대기장", "P-01": "적재장 P-01", "holding": "주문별 보관 인계장", "outbound": "출고장"}
     for day, route, number, payload in db.execute("SELECT day,route,cart_no,result FROM dispatches ORDER BY day,route,cart_no"):
-        cart = json.loads(payload).get("cart")
+        result = json.loads(payload)
+        cart = result.get("cart")
         if cart:
             moves = " · ".join(
                 f"{station_names[m['from']]} → {station_names[m['to']]} ({m['packages']}개)"
                 for m in cart["moves"]
             )
             doors = "양쪽 잠김" if cart.get("doors_locked") else "기록 없음" if "doors_locked" not in cart else "미잠금"
+            mass = result.get("pallet_load_kg")
+            limit = result.get("max_load_kg")
+            load = "기록 없음" if mass is None else f"{mass:.3f} kg"
+            if limit is not None:
+                load += f" / {limit:g} kg"
             cart_rows.append(
-                f"<tr><th>{escape(day)} · {cart_label(route, number)}행</th><td>{station_names[cart['station']]}</td><td>{doors}</td><td>{moves}</td></tr>"
+                f"<tr><th>{escape(day)} · {cart_label(route, number)}행</th><td>{station_names[cart['station']]}</td>"
+                f"<td>{load}</td><td>{doors}</td><td>{moves}</td></tr>"
             )
     cart_table = (
         (
-            "<h2>롤테이너 이송</h2><table><tr><th>출고일</th><th>현재 위치</th><th>앞문</th><th>이력</th></tr>"
+            "<h2>롤테이너 이송</h2><table><tr><th>출고일</th><th>현재 위치</th><th>적재량 / 한도</th><th>앞문</th><th>이력</th></tr>"
             + "".join(cart_rows)
             + "</table>"
         )
@@ -751,7 +785,9 @@ def main():
                 return
             elif args.cmd == "catalog":
                 for sku, item in product_catalog(db).items():
-                    print(sku, item)
+                    print(f"{sku}  mass_kg={item.mass:g}  top_load_kg={item.top_load:g}  "
+                          f"length_m={item.length:g}  width_m={item.width:g}  height_m={item.height:g}  "
+                          f"handling={item.handling}  marker={item.marker}  color={item.color}")
                 return
             elif args.cmd in ("put", "move"):
                 db.execute("BEGIN IMMEDIATE")
@@ -780,9 +816,12 @@ def main():
                     "SELECT day,route,cart_no,result FROM dispatches WHERE ? IS NULL OR day=? ORDER BY day,route,cart_no",
                     (args.day, args.day),
                 ):
-                    cart = json.loads(payload).get("cart")
+                    result = json.loads(payload)
+                    cart = result.get("cart")
                     if cart:
-                        print(json.dumps({"day": day, "destination": route, "cart_id": cart_label(route, number), **cart}, ensure_ascii=False))
+                        loads = {k: result.get(k) for k in ("planned_load_kg", "expected_load_kg", "pallet_load_kg", "max_load_kg")}
+                        print(json.dumps({"day": day, "destination": route, "cart_id": cart_label(route, number),
+                                          **loads, **cart}, ensure_ascii=False))
                 return
             if args.cmd == "issues":
                 for row in db.execute(

@@ -74,6 +74,8 @@ class ShippingTest(unittest.TestCase):
                 ORDERS,
                 "--ship-date",
                 DAY,
+                "--max-load-kg",
+                "0.8",
                 "--rack-height-m",
                 "2.5",
             ],
@@ -88,6 +90,10 @@ class ShippingTest(unittest.TestCase):
         self.assertEqual(final["loaded"], {"PARTS": 2, "SUPPLIES": 2})
         self.assertEqual(final["remaining_stock"], {"PARTS": 1, "SUPPLIES": 1})
         self.assertAlmostEqual(final["pallet_load_n"], 7.848, delta=0.04)
+        self.assertEqual(final["planned_load_kg"], .8)
+        self.assertEqual(final["max_load_kg"], .8)
+        self.assertEqual(final["expected_load_kg"], .8)
+        self.assertAlmostEqual(final["pallet_load_kg"], .8, delta=.004)
         verified = [r for r in rows if r["result"] == "verified"]
         self.assertEqual([r["support"] for r in verified], ["pallet_deck", "pallet_deck", "PARTS_1", "PARTS_2"])
         self.assertEqual(len({r["unit"] for r in verified}), 4)

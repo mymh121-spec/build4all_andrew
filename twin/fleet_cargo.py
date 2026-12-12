@@ -1,6 +1,7 @@
 """Fleet SKU dimensions, allowable stacking loads and deterministic mixed-order packing."""
 
 from dataclasses import dataclass
+import math
 import re
 
 from packing import CAGE_CAPACITY, GAP, PACKING_VERSION, Slot, available_slot, load_plan
@@ -102,14 +103,34 @@ def cage_plan(order, version, catalog=PRODUCTS):
     return tuple(slots)
 
 
-def split_carts(order, catalog=PRODUCTS, limit=CAGE_CAPACITY):
+def payload_kg(order, catalog=PRODUCTS):
+    """Total cargo only. A tray SKU already includes its contents."""
+    return round(math.fsum(catalog[k].mass * qty for k, qty in order.items()), 12)
+
+
+def check_load_limit(value):
+    if type(value) not in (int, float) or not 0 < value < math.inf:
+        raise ValueError("max_load_kg에는 0보다 큰 유한한 kg 값을 입력하세요.")
+    return value
+
+
+def split_carts(order, catalog=PRODUCTS, limit=CAGE_CAPACITY, *, max_load_kg=None):
     """Assign units to the first cage whose complete manifest still fits."""
     if not 1 <= limit <= CAGE_CAPACITY or not order:
         raise ValueError("카트당 수량 범위는 1~32입니다.")
     if any(sku not in catalog or type(qty) is not int or qty < 1 for sku, qty in order.items()):
         raise ValueError("품목과 수량을 확인하세요.")
+    if max_load_kg is not None:
+        check_load_limit(max_load_kg)
+        for sku in order:
+            if catalog[sku].mass > max_load_kg:
+                raise ValueError(f"{sku} 1개({catalog[sku].mass:g} kg)가 카트 허용 하중 {max_load_kg:g} kg을 초과합니다.")
+
+    def fits_load(part):
+        return max_load_kg is None or payload_kg(part, catalog) <= max_load_kg
+
     try:
-        if sum(order.values()) <= limit:
+        if sum(order.values()) <= limit and fits_load(order):
             cage_plan(order, packing_version(order), catalog)
             return [dict(order)]
     except ValueError:
@@ -121,6 +142,8 @@ def split_carts(order, catalog=PRODUCTS, limit=CAGE_CAPACITY):
                 if sum(part.values()) >= limit:
                     continue
                 candidate = {**part, sku: part.get(sku, 0) + 1}
+                if not fits_load(candidate):
+                    continue
                 try:
                     cage_plan(candidate, packing_version(candidate), catalog)
                 except ValueError:

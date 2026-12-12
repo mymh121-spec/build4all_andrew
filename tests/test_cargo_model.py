@@ -33,6 +33,8 @@ class CargoFileTest(unittest.TestCase):
                 self.assertEqual((row["cargo_state"], row["cargo_rack"]), ("supported", 3))
                 self.assertAlmostEqual(row["cargo_top_m"], height, delta=0.001)
                 self.assertAlmostEqual(row["cargo_support_n"], force, delta=0.02)
+                self.assertAlmostEqual(row["cargo_mass_kg"], force / 9.81)
+                self.assertAlmostEqual(row["cargo_load_kg"], row["cargo_mass_kg"], delta=.002)
 
     def test_obj_offset_origin_and_rotation(self):
         model, _ = build(four_aisles=True, rack_height_m=2.5, cargo_layout="overhang", cargo_model=EXAMPLES / "carton.xml")

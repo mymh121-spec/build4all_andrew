@@ -61,6 +61,35 @@ check(single.length===2 && single.every(row=>!("destination" in row)),"single mo
 change("mode","fleet");check((await exported()).length===3,"fleet order lost");
 """
 
+KG_ORDERS = """
+let download;
+HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(r=>r.json())};
+const exportSheet=()=>{byId("save").click();return download};
+const limitKg=value=>change("maxLoad",value,"input");
+const loads=()=>Array.from(byId("plan").querySelectorAll("strong"), el=>el.textContent);
+change("day","2027-03-03");change("parts","1","input");change("supplies","2","input");
+check(!("max_load_kg" in await exportSheet()) && loads().length===1,"blank cap must be optional");
+limitKg("0.4");
+check(loads().length===2 && loads()[0].includes("0.400 kg / 0.400 kg") &&
+      loads()[1].includes("0.160 kg / 0.400 kg"),"wrong cart weights");
+check(byId("status").textContent.includes("0.560 kg"),"total missing");
+check((await exportSheet()).max_load_kg===.4,"missing kg in JSON");
+for(const cap of ["0","-1","0.23"]){
+    limitKg(cap);check(byId("save").disabled,"unsafe cart load allowed");
+}
+limitKg("0.4");change("mode","single");
+check(byId("maxLoad").value==="","cap leaked between modes");
+change("parts","2","input");limitKg("0.4");
+check(byId("save").disabled && byId("status").textContent.includes("0.480 kg"),"pallet overweight");
+limitKg("0.48");check(!byId("save").disabled,"exact pallet cap");
+change("mode","fleet");check(byId("maxLoad").valueAsNumber===.4,"lost fleet cap");
+change("day","2027-03-04");
+addSku({sku:"TEST",handling:"box",marker:5,length_m:.15,width_m:.1,height_m:.06,mass_kg:.125,top_load_kg:.2});
+change("qty_TEST","2","input");limitKg("0.25");
+check(loads()[0].includes("0.250 kg / 0.250 kg"),"custom SKU mass");
+limitKg("0.22");check(byId("save").disabled,"overweight SKU on earlier day");
+"""
+
 
 class BrowserDispatchTest(unittest.TestCase):
     def check_page(self, name, script):
@@ -91,3 +120,6 @@ class BrowserDispatchTest(unittest.TestCase):
 
     def test_explicit_order_examples(self):
         self.check_page("shipping-orders.html", ORDERS)
+
+    def test_cart_and_pallet_limits_in_kg(self):
+        self.check_page("shipping-orders.html", KG_ORDERS)

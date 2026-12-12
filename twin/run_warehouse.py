@@ -405,6 +405,8 @@ def compare(model, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--viewer", action="store_true")
+    parser.add_argument("--show-reach", nargs="?", const="both", choices=("R1", "R2", "both"),
+                        help="두 로봇 출고 뷰어에 팔과 승강축의 이동 범위를 점선으로 표시 (기본 두 대)")
     parser.add_argument("--touch-box", action="store_true", help="승강 후 왼손 검지와 상자의 접촉 검사")
     parser.add_argument("--box-offset-cm", type=int, choices=(0, 1, 2), help="상자를 작업대 안쪽으로 이동하고 접촉 검사")
     parser.add_argument("--adaptive", action="store_true", help="상자의 시뮬레이터 좌표로 손끝 목표 보정")
@@ -418,6 +420,7 @@ def main():
     parser.add_argument("--dispatch-policy", choices=("queue", "nearest"), default="queue",
                         help="작업 큐 순서 또는 각 로봇의 통로 경유 거리가 짧은 피킹 우선")
     parser.add_argument("--cart-limit", type=int, default=32, help="실습용 카트당 수량 상한(1~32), 실제 배치 공간도 적용")
+    parser.add_argument("--max-load-kg", type=float, help="카트 또는 팔레트 한 대당 화물 질량 상한(kg)")
     parser.add_argument("--dock-cart", choices=("A", "B"), help="오배송 검증용으로 지정한 실물 카트를 반입")
     parser.add_argument("--battery-start", type=float, nargs=2, metavar=("R1", "R2"),
                         help="첫 출고 시뮬레이션의 로봇별 시작 잔량(0~100%%). 생략하면 DB 잔량 사용")
@@ -431,8 +434,12 @@ def main():
                         help="네 통로의 리프트 목표 변위(cm, 0~25, 기본 10 15 20 25)")
     parser.add_argument("--timeout", type=duration, help="제한 시뮬레이션 시간(기본 18초, 구 35초, 트레이 50초, 4통로 200초, 두 로봇 출고 900초부터 수량별 가산)")
     args = parser.parse_args()
+    if args.show_reach and not (args.viewer and args.stock_db and args.pick_orders):
+        parser.error("--show-reach requires --viewer, --stock-db and --pick-orders")
     if args.dispatch_policy != "queue" and not args.stock_db:
         parser.error("--dispatch-policy nearest requires --stock-db")
+    if args.max_load_kg is not None and not args.pick_orders:
+        parser.error("--max-load-kg requires --pick-orders")
     if not 1 <= args.cart_limit <= 32 or (args.cart_limit != 32 and not args.stock_db):
         parser.error("--cart-limit requires --stock-db and a number from 1 to 32")
     if args.dock_cart and not args.stock_db:
@@ -457,8 +464,9 @@ def main():
                 import sqlite3
                 from contextlib import closing
                 from fleet import dispatch_timeout, run as run_fleet
+                from fleet_reach import configure_camera
                 from fleet_scene import build_fleet
-                from sector_stock import battery_levels, cart_record, connect, parked_cart_snapshot, product_catalog, run_orders
+                from sector_stock import battery_levels, connect, dispatch_record, parked_cart_snapshot, product_catalog, run_orders
 
                 initial_batteries = args.battery_start
 
@@ -467,9 +475,10 @@ def main():
                     levels = initial_batteries if initial_batteries is not None else battery_levels(db)
                     initial_batteries = None
                     selected = args.dock_cart or destination
+                    saved = dispatch_record(db, day, destination, number)
                     model = build_fleet(stock, args.rack_height_m if args.rack_height_m is not None else 2.5,
                                         swap_units=args.swap_units if tasks else None,
-                                        cart_station=cart_record(db, day, destination, number).get("station"),
+                                        cart_station=saved.get("cart", {}).get("station"),
                                         cart_destination=selected, parked_cart=parked_cart_snapshot(db, day, selected),
                                         order=order, catalog=catalog, cart_no=number)
                     data = mujoco.MjData(model)
@@ -480,24 +489,29 @@ def main():
                     with context as window:
                         if window:
                             with window.lock():
-                                window.cam.lookat[:] = [2, 0, .4]
-                                window.cam.distance, window.cam.azimuth, window.cam.elevation = 15, 90, -65
+                                configure_camera(window.cam, model, args.show_reach)
                         return run_fleet(model, data, tasks, args.timeout or dispatch_timeout(len(tasks)),
                                          on_log=emit, viewer=window, stock=stock, order=order,
                                          battery_percent=levels, destination=destination, catalog=catalog, cart_no=number,
-                                         dispatch_policy=args.dispatch_policy)
+                                         dispatch_policy=args.dispatch_policy, max_load_kg=saved.get("max_load_kg"),
+                                         show_reach=args.show_reach)
 
                 try:
                     with closing(connect(args.stock_db)) as db:
                         catalog = product_catalog(db)
-                        orders = pallet_order.load_orders(args.pick_orders, ship_date=args.ship_date, by_destination=True, products=catalog)
+                        orders, max_load_kg = pallet_order.load_order_sheet(
+                            args.pick_orders, ship_date=args.ship_date, by_destination=True,
+                            products=catalog, max_load_kg=args.max_load_kg)
                         complete = run_orders(db, orders, simulate,
                             lambda day, report: emit(dict(ship_date=day, pallet="P-01", **report)),
-                            include_deferred=args.ship_date is None, by_destination=True, numbered=True, cart_limit=args.cart_limit)
+                            include_deferred=args.ship_date is None, by_destination=True, numbered=True,
+                            cart_limit=args.cart_limit, max_load_kg=max_load_kg)
                 except sqlite3.Error as error:
                     parser.error(str(error))
                 return 0 if complete else 1
-            order = pallet_order.load_order(args.pick_orders, args.ship_date)
+            orders, max_load_kg = pallet_order.load_order_sheet(
+                args.pick_orders, ship_date=args.ship_date, demo_stock=True, max_load_kg=args.max_load_kg)
+            order = orders[args.ship_date]
             model = pallet_order.build_cell(args.rack_height_m)
         except (OSError, ValueError) as error:
             parser.error(str(error))
@@ -508,7 +522,7 @@ def main():
             context = viewer.launch_passive(model, data)
         with context as window:
             passed = pallet_order.run(model, data, order, args.ship_date, args.timeout or max(200.0, 50 * sum(order.values())),
-                                      on_log=emit, viewer=window)
+                                      on_log=emit, viewer=window, max_load_kg=max_load_kg)
         return 0 if passed else 1
     if (args.cargo_layout or args.replay_html) and not args.four_aisles:
         parser.error("--cargo-layout and --replay-html require --four-aisles")

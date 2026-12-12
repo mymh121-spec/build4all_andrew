@@ -315,6 +315,8 @@ class WarehouseTest(unittest.TestCase):
         self.assertGreater(released["rim_margin_m"], 0)
         self.assertAlmostEqual(released["tray_load_n"], 0.25 * 9.81, delta=0.1)
         self.assertAlmostEqual(released["shelf_load_n"], 0.55 * 9.81, delta=0.1)
+        self.assertAlmostEqual(released["tray_load_kg"], .25, delta=.01)
+        self.assertAlmostEqual(released["shelf_load_kg"], .55, delta=.01)
         np.testing.assert_allclose(data.qfrc_applied, 0, atol=1e-10)
 
     def test_offset_box_reaches_tray_with_compact_base(self):

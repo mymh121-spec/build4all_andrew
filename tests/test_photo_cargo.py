@@ -129,3 +129,5 @@ class PhotoCargoTest(unittest.TestCase):
             self.assertEqual(row["cargo_state"], "supported")
             self.assertAlmostEqual(row["cargo_top_m"], 2.76, delta=.001)
             self.assertAlmostEqual(row["cargo_support_n"], 4.905, delta=.02)
+            self.assertAlmostEqual(row["cargo_mass_kg"], .5)
+            self.assertAlmostEqual(row["cargo_load_kg"], .5, delta=.002)

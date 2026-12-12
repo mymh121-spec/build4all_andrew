@@ -50,14 +50,15 @@ def readout(row):
     if phase == "lift_box":
         return f"Above table  {100 * row['above_table_m']:.1f} cm     Spring ON"
     if phase == "release":
-        return f"Tray load  {row['tray_load_n']:.2f} N     Spring OFF"
+        load = row["tray_load_kg"]
+        return "Tray load  " + (f"{load:.3f} kg" if load is not None else "N/A") + "     Spring OFF"
     if phase in ("back_out", "carry", "place"):
         return f"Tray center  {100 * row['tray_error_m']:.1f} cm away     Spring ON"
     return f"Parking error  {row['park_error_m'] * 100:.1f} cm     Lift  {row['lift_m'] * 100:.1f} cm"
 
 
 def record(output, *, carry_sphere=False, four_aisles=False, rack_height_m=None, cargo_layout="centered",
-           cargo_model=None, pick_orders=None, ship_date=None):
+           cargo_model=None, pick_orders=None, ship_date=None, max_load_kg=None):
     try:
         from imageio_ffmpeg import count_frames_and_secs, write_frames
         from PIL import Image, ImageDraw, ImageFont
@@ -67,7 +68,9 @@ def record(output, *, carry_sphere=False, four_aisles=False, rack_height_m=None,
         raise ValueError("output must be an .mp4 path")
     if pick_orders:
         import pallet_order
-        order = pallet_order.load_order(pick_orders, ship_date)
+        orders, max_load_kg = pallet_order.load_order_sheet(pick_orders, ship_date=ship_date,
+                                                           demo_stock=True, max_load_kg=max_load_kg)
+        order = orders[ship_date]
         model = pallet_order.build_cell(rack_height_m)
     else:
         model, _ = build(four_aisles=four_aisles, rack_height_m=rack_height_m, cargo_layout=cargo_layout, cargo_model=cargo_model)
@@ -177,7 +180,7 @@ def record(output, *, carry_sphere=False, four_aisles=False, rack_height_m=None,
         try:
             if pick_orders:
                 from aisle_recording import draw_pallet
-                draw_pallet(model, data, send, FPS, ship_date, order)
+                draw_pallet(model, data, send, FPS, ship_date, order, max_load_kg=max_load_kg)
             elif four_aisles:
                 from aisle_recording import draw_patrol
                 draw_patrol(model, data, send, FPS, obstacle_demo=cargo_layout in ("floor", "fall"))
@@ -199,10 +202,13 @@ if __name__ == "__main__":
     modes.add_argument("--four-aisles", action="store_true", help="10 m 통로 네 개의 연속 주행과 승강 녹화")
     modes.add_argument("--pick-orders", type=Path, help="날짜별 출고 주문표 JSON")
     parser.add_argument("--ship-date", help="적재를 녹화할 출고일 (YYYY-MM-DD)")
+    parser.add_argument("--max-load-kg", type=float, help="팔레트 화물 질량 상한(kg)")
     parser.add_argument("--rack-height-m", type=float, help=f"4통로 선반 높이(m, 최대 {MAX_RACK_HEIGHT_M:g})")
     parser.add_argument("--cargo-layout", choices=CARGO_LAYOUTS, help="4통로 녹화의 상자 초기 배치")
     parser.add_argument("--cargo-model", type=Path, help="4통로 녹화에 사용할 화물 MJCF (.xml)")
     args = parser.parse_args()
+    if args.max_load_kg is not None and not args.pick_orders:
+        parser.error("--max-load-kg requires --pick-orders")
     if bool(args.pick_orders) != bool(args.ship_date) or (args.pick_orders and args.cargo_model):
         parser.error("--pick-orders requires --ship-date and a stock item from the catalog")
     if args.cargo_layout and not args.four_aisles:

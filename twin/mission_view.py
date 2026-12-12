@@ -69,9 +69,10 @@ class MissionView:
             lines.append(f"Lift {100 * row['lift_m']:.1f} / {100 * row['lift_target_m']:.1f} cm")
         if phase == "lower" and self.touch_pass:
             lines.append(f"Verified touch   {self.touch_pass['index_box_contact_s']:.2f} s   |   {self.touch_pass['index_box_force_n']:.2f} N")
-        if "assist_active" in row and "tray_load_n" in row:
+        if "assist_active" in row and "tray_load_kg" in row:
             if phase == "release":
-                lines.append(f"Spring OFF  |  Box on tray {row['tray_load_n']:.2f} N")
+                load = row["tray_load_kg"]
+                lines.append("Spring OFF  |  Box on tray " + (f"{load:.3f} kg" if load is not None else "N/A"))
                 lines.append(f"Inside rim by {row['rim_margin_m'] * 100:.1f} cm")
             else:
                 lines.append(f"Spring ON  |  {row['assist_force_n']:.2f} N")

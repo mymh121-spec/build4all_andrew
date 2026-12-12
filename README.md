@@ -1,7 +1,7 @@
 ﻿# build4all_andrew
 
 BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디지털 트윈** (MuJoCo).
-하드웨어 없이 로봇 제어를 실습하는 프로젝트다. 로드휠 8개가 달린 궤도형 베이스에 Unitree G1 상체와 직접 만든 5지 손을 얹었다. 로봇이 작업대에서 250 g 상자를 들어 선반의 빵 트레이에 내려놓는다. 손끝 접촉부터 보조력을 끈 뒤 트레이가 받는 하중까지 화면에서 확인할 수 있다. [실제 시뮬레이션 영상 · 44초 MP4](docs/media/bread-tray-transfer.mp4)
+하드웨어 없이 로봇 제어를 실습하는 프로젝트다. 로드휠 8개가 달린 궤도형 베이스에 Unitree G1 상체와 직접 만든 5지 손을 얹었다. 로봇이 작업대에서 0.250 kg 상자를 들어 선반의 빵 트레이에 내려놓는다. 손끝 접촉부터 보조력을 끈 뒤 트레이가 받는 하중까지 화면에서 확인할 수 있다. [실제 시뮬레이션 영상 · 44초 MP4](docs/media/bread-tray-transfer.mp4)
 
 - 제출 마감은 2026년 12월 13일 오후 1시(한국시간)다. 제출물은 3분 이내 시연 영상과 프로젝트 설명이다. [BUILD 4 ALL 제출 안내](https://build4all.devpost.com/#requirements)
 - 심사 기준: [JUDGING_CRITERIA.md](JUDGING_CRITERIA.md)
@@ -41,11 +41,15 @@ python twin/run_warehouse.py --stock-db warehouse.sqlite3 --pick-orders examples
 python twin/sector_stock.py --db warehouse.sqlite3 history --sector 1-R-1-1
 ```
 
+두 로봇의 팔과 승강축 이동 범위를 점선으로 보려면 두 번째 명령 끝에 `--show-reach`를 붙인다. 재고를 바꾸지 않고 한 대만 시험하려면 `python twin/robot_probe.py --robot R1 --sector 1-R-2-3 --mass-kg 0.300 --viewer`를 실행한다. [점선 예시와 로봇별 적재 시험](docs/FLEET.md#robot-reach)
+
 첫 명령은 예제 상자 6개를 한 번 입고한다. 두 로봇 모드에서 `--ship-date`를 생략하면 새 주문을 먼저 처리하고, SQLite에 기록한 후순위 주문의 부족분만 다시 찾는다. `python twin/sector_stock.py --db warehouse.sqlite3 deferred`로 품목별 주문·적재·미피킹 수량을 확인할 수 있다. 3월 3일 출고 후 같은 DB로 3월 4일 주문을 실행하면 남은 2개를 사용한다. 각 섹터에 무엇을 넣었고 어느 로봇이 가져갔는지 이력에서 확인할 수 있다. [입고·이동·출고 실습](docs/FLEET.md) · [재고와 섹터 이력 예시](docs/media/sector-stock.html) · [날짜별 주문표](docs/shipping-orders.html)
 
 두 로봇은 잔량이 25% 이하가 되면 맡은 운반을 마친 뒤 각자의 충전소로 간다. 한 대가 충전하는 동안 다른 한 대는 피킹을 계속한다. 위 출고 명령에 `--battery-start 82 20`을 추가하면 R2의 자동 충전을 볼 수 있다. [충전소와 배터리 잔량 설정](docs/FLEET.md#로봇-배터리와-자동-충전)
 
 주문표에 A 또는 B 목적지를 지정하면 해당 롤테이너를 반입한다. 로봇은 상자를 내릴 때와 그립을 풀 때 카트 QR을 읽으며, 판독 실패나 목적지 불일치 시 상자를 잡은 채 멈춘다. [A·B행 주문과 오배송 검증](docs/FLEET.md#a행과-b행-롤테이너)
+
+[출고 주문표](docs/shipping-orders.html)에서 카트당 허용 하중을 kg으로 입력하면 예상 대수와 카트별 적재량을 확인할 수 있다. 예를 들어 0.400 kg 한도에서 부품 한 개와 소모품 두 개는 0.400 kg과 0.160 kg 두 대로 나뉜다. [kg 한도 설정과 결과 읽기](docs/FLEET.md)
 
 ### 한 대로 팔레트 적재 연습하기
 
@@ -131,7 +135,7 @@ python twin/run_warehouse.py --to-tray --viewer
 
 ![선반 위의 빈 빵 트레이와 손을 회수한 뒤 상자를 받치고 있는 같은 트레이](docs/media/bread-tray.jpg)
 
-검지가 상자를 실제로 0.5초 누르면 손목과 상자 사이에 가상 스프링을 건다. 상자 밑면이 작업대에서 5 cm 이상 떨어진 채 1초를 유지해야 출발한다. 선반에 도착하면 상자 모서리가 테두리 안에 들어오는지 확인하고 보조력을 끈다. 손을 회수한 뒤 트레이 바닥이 상자 무게를 1초간 안정적으로 받으면 성공이다. 기본 배치의 완료 시각은 28.59초, 트레이 바닥의 하중은 2.45 N이다. 화면과 JSON의 `Spring ON/OFF`, `assist_active`가 보조 여부를 나타낸다.
+검지가 상자를 실제로 0.5초 누르면 손목과 상자 사이에 가상 스프링을 건다. 상자 밑면이 작업대에서 5 cm 이상 떨어진 채 1초를 유지해야 출발한다. 선반에 도착하면 상자 모서리가 테두리 안에 들어오는지 확인하고 보조력을 끈다. 손을 회수한 뒤 트레이 바닥이 상자 무게를 1초간 안정적으로 받으면 성공이다. 기본 배치의 완료 시각은 28.59초, 트레이 위 상자는 0.250 kg, 트레이까지 합친 선반 하중은 0.550 kg이다. 새 로그의 `tray_load_kg`과 `shelf_load_kg`에서 확인할 수 있다. 화면과 JSON의 `Spring ON/OFF`, `assist_active`가 보조 여부를 나타낸다.
 
 ### 위치를 바꾸어 접촉 비교하기
 

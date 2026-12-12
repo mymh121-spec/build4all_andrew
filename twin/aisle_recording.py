@@ -94,7 +94,7 @@ def draw_patrol(model, data, send, fps, *, obstacle_demo=False):
             raise RuntimeError("four-aisle patrol did not finish")
 
 
-def draw_pallet(model, data, send, fps, day, order):
+def draw_pallet(model, data, send, fps, day, order, *, max_load_kg=None):
     from pallet_order import CATALOG, PALLET_X, PICK_Y, run
 
     labels = {"to_source": "Drive to the pick location", "engage": "Confirm pad contact",
@@ -136,7 +136,8 @@ def draw_pallet(model, data, send, fps, day, order):
                 draw.text((1004,y),sku,font=small,fill="white")
                 draw.text((1004,y+30),f"{loaded[sku]} / {qty} loaded",font=small,fill="#b5cfc7")
             if done:
-                caption = f"Pallet support   {final['pallet_load_n']:.3f} N"
+                load = final["pallet_load_kg"]
+                caption = "Pallet load   " + (f"{load:.3f} kg" if load is not None else "N/A")
             else:
                 caption = f"{CATALOG[unit.split('_')[0]].location}  to  P-01     |     Package {index+1} of {sum(order.values())}"
             draw.text((977,445), "Support check", font=body, fill="white")
@@ -150,6 +151,6 @@ def draw_pallet(model, data, send, fps, day, order):
             if row["phase"] == "pallet_check":
                 final.update(row)
 
-        if not run(model,data,order,day,200,on_log=log,on_frame=frame):
+        if not run(model,data,order,day,200,on_log=log,on_frame=frame,max_load_kg=max_load_kg):
             raise RuntimeError("pallet checks did not pass")
         frame(data,"pallet_check","",sum(order.values()))

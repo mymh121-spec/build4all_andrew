@@ -9,8 +9,10 @@ import mujoco
 import numpy as np
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X
 from fleet_battery import LOW_PERCENT, RESUME_PERCENT, Battery
+from fleet_reach import draw_reach
 from cargo_model import projected_offsets
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, next_pick, packing_version, item_codes, cart_label
+from fleet_cargo import (PRODUCTS as CATALOG, cage_plan, next_pick, packing_version, item_codes,
+                         cart_label, payload_kg, check_load_limit)
 from roll_handling import inside_tray, roll_pose, roll_supported
 from fleet_scene import (
     CAM_X,
@@ -32,7 +34,7 @@ from l_cart import CART_OFFSETS, CartTransfer
 from packing import packed_load_fits
 from pallet_order import DECK
 from sector_stock import SECTORS
-from simulation import check_state, step_budget
+from simulation import above_load_limit, check_state, step_budget, supported_kg
 from tray_transfer import normal_force
 
 CART_APPROACH_Y = -1.40
@@ -534,7 +536,12 @@ def run(
     catalog=CATALOG,
     cart_no=0,
     dispatch_policy="queue",
+    max_load_kg=None,
+    show_reach=None,
+    pick_robot=None,
 ):
+    if pick_robot not in (None, "R1", "R2"):
+        raise ValueError("피킹 로봇은 R1 또는 R2여야 합니다.")
     if dispatch_policy not in ("queue", "nearest"):
         raise ValueError("Unknown dispatch policy")
     if destination not in CART_OFFSETS:
@@ -555,6 +562,9 @@ def run(
     placements = {}
     staged = sorted((u for u in stock if u.get("pallet_slot")), key=lambda u: u["pallet_slot"])
     requested = Counter(order) if order is not None else Counter(u["sku"] for u in [*staged, *tasks])
+    planned_kg = payload_kg(requested, catalog)
+    if max_load_kg is not None and planned_kg > check_load_limit(max_load_kg):
+        raise ValueError(f"화물 {planned_kg:g} kg이 카트 허용 하중 {max_load_kg:g} kg을 초과합니다.")
     version = staged[0].get("packing_version", 0) if staged else packing_version(requested)
     manifest = (staged[0].get("packing_order") or {"PARTS": staged[0].get("packing_count", 4)}) if staged else requested
     plan = cage_plan(manifest, version, catalog)
@@ -587,20 +597,27 @@ def run(
     cart = CartTransfer(m, d, carriers[0], on_log)
     cart_geoms = roots == cart.body.id
     supports = {g for g in range(m.ngeom) if m.geom(g).name.startswith("cart_cradle_")} | {deck}
+    packages = set(cartons)
 
     def audit():
         loaded = Counter(r["scanned_sku"] for r in receipts)
         loaded.update(u["sku"] for u in staged)
-        bottom_geoms = {g for g, support, _ in placements.values() if support == deck}
-        load = weighing_deck(m, d, supports, bottom_geoms)
-        expected = sum(catalog[sku].mass * n for sku, n in loaded.items()) * abs(m.opt.gravity[2])
+        # A stack transmits its weight through the bottom package. Count it only once.
+        load = weighing_deck(m, d, supports, packages)
+        placed = {g for g, _, _ in placements.values()}
+        unlisted = weighing_deck(m, d, supports | placed, packages - placed)
+        expected_kg = payload_kg(loaded, catalog)
+        expected = expected_kg * abs(m.opt.gravity[2])
         offset = d.geom_xpos[deck, :2] - dock
         stable = all(seated(m, d, g, s, target + offset) for g, s, target in placements.values())
         stable = stable and all(inside_tray(d, trays[g]) and roll_supported(m, d, trays[g])
                                 for g, _, _ in placements.values() if g in trays)
         fits = packed_load_fits(m, d, deck, ((plan[i].layer, g) for i, (g, _, _) in placements.items()),
                                 (0.48, 0.38))
-        return requested - loaded, load, expected, stable and fits and abs(load - expected) <= 0.10 * expected
+        actual_kg = supported_kg(load, m.opt.gravity[2])
+        accepted = (stable and fits and unlisted <= 0.12 and abs(load - expected) <= 0.10 * expected
+                    and actual_kg is not None and not above_load_limit(actual_kg, max_load_kg))
+        return requested - loaded, load, actual_kg, expected_kg, accepted
 
     min_distance = float(np.linalg.norm(carriers[0].base.xpos[:2] - carriers[1].base.xpos[:2]))
 
@@ -617,6 +634,8 @@ def run(
             "both_moving_s": round(concurrent, 2),
             "waiting_s": {c.name: round(c.wait_s, 2) for c in carriers},
             "verified_packages": len(staged) + len(verified),
+            "planned_load_kg": planned_kg,
+            "max_load_kg": max_load_kg,
             "dispatch_policy": dispatch_policy,
             "packing_version": version,
             "batteries": {c.name: c.battery.report() for c in carriers},
@@ -726,6 +745,8 @@ def run(
             for c in carriers:
                 if cart.phase or cart.station != "P-01" or c.phase != "parked" or not pending:
                     continue
+                if pick_robot is not None and c.name != pick_robot:
+                    continue
                 candidates = pending
                 if dispatch_policy == "nearest":
                     candidates = sorted(pending, key=lambda u: pickup_distance(c.home, u["sector"]))
@@ -746,7 +767,7 @@ def run(
                     return result("cart_brake_unsecured")
                 if not cart.locked():
                     return result("cart_door_unlocked")
-                missing, _, _, stable = audit()
+                missing, _, _, _, stable = audit()
                 if stable and cart.station == "P-01" and (missing or placements):
                     cart.start("holding" if missing else "outbound", len(placements))
                 elif all_parked:
@@ -839,6 +860,11 @@ def run(
             if on_frame:
                 on_frame(d, carriers)
             if viewer:
+                legend = ""
+                if show_reach:
+                    with viewer.lock():
+                        viewer.user_scn.ngeom = 0
+                        legend = draw_reach(viewer.user_scn, m, d, show_reach)
                 viewer.set_texts(
                     (
                         mujoco.mjtFont.mjFONT_SHADOW,
@@ -855,6 +881,9 @@ def run(
                             )
                             for c in carriers
                         )
+                        + f"\nPlanned load {planned_kg:g} kg"
+                        + (f" / {max_load_kg:g} kg" if max_load_kg is not None else "")
+                        + (f"\nDashed tool travel (joint limits only)\n{legend}" if legend else "")
                         + (
                             "\nBlocked: " + ", ".join(f"{s} / slot {n}" for s, n in sorted(blocked_slots))
                             if blocked_slots
@@ -865,7 +894,7 @@ def run(
                 )
                 viewer.sync()
                 time.sleep(max(0, dt - (time.monotonic() - wall)))
-    missing, load, expected, stable = audit()
+    missing, load, actual_kg, expected_kg, stable = audit()
     status = "passed"
     if missing:
         status = "partial" if placements else "needs_review"
@@ -880,8 +909,11 @@ def run(
         cylinder_quats={str(index + 1): d.xquat[m.geom_bodyid[g]].tolist()
                         for index, (g, _, _) in placements.items() if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CYLINDER},
         jaw_contacts_n={str(r["unit"]): r["jaw_contact_n"] for r in receipts if "jaw_contact_n" in r},
+        pallet_load_kg=actual_kg,
+        load_limit_exceeded=above_load_limit(actual_kg, max_load_kg),
+        expected_load_kg=expected_kg,
         pallet_load_n=round(float(load), 3),
-        expected_load_n=round(float(expected), 3),
+        expected_load_n=round(float(expected_kg * abs(m.opt.gravity[2])), 3),
         outstanding=dict(missing),
     )
     return report, sorted(receipts, key=lambda r: r["pallet_slot"])

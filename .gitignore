@@ -4,6 +4,7 @@ __pycache__/
 !docs/media/item-mismatch.png
 !docs/media/roll-cage.png
 !docs/media/dense-loading.png
+!docs/media/fleet-reach.png
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

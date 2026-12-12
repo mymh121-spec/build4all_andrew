@@ -5,6 +5,7 @@ import mujoco
 import numpy as np
 
 from build_scene import LIFT_TRAVEL, TABLE_TOP, TRACK_Y, WHEEL_R
+from simulation import supported_kg
 
 
 PHASES = ("lift_box", "back_out", "carry", "place", "release")
@@ -163,8 +164,10 @@ class TrayTransfer:
         row.update(grip_mode="virtual_spring", assist_active=self.active,
                    assist_force_n=self.force_n, box_rise_m=float(self.box.xpos[2] - self.origin_z),
                    tray_error_m=float(np.linalg.norm(delta[:2])), rim_margin_m=margin,
-                   floor_clearance_m=float(self.clearance()), tray_load_n=floor_force,
-                   shelf_load_n=shelf_force)
+                   floor_clearance_m=float(self.clearance()),
+                   tray_load_kg=supported_kg(floor_force, model.opt.gravity[2]),
+                   shelf_load_kg=supported_kg(shelf_force, model.opt.gravity[2]),
+                   tray_load_n=floor_force, shelf_load_n=shelf_force)
         if phase == "lift_box":
             row["above_table_m"] = float(self.box_bottom() - TABLE_TOP)
             checks = {"table_clearance": row["above_table_m"] >= 0.05}

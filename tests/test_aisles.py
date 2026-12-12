@@ -120,13 +120,17 @@ class AisleTest(unittest.TestCase):
         cargo[:3] = data.geom_xpos[top.id] + [0.0, 0.17, top.size[2] + 0.15 + 0.05]
         cargo[3:] = [2**-0.5, 0, 0, 2**-0.5]
         mujoco.mj_forward(model, data)
-        self.assertEqual(monitor.sample(data)["cargo_state"], "unsupported")
+        airborne = monitor.sample(data)
+        self.assertEqual(airborne["cargo_state"], "unsupported")
+        self.assertAlmostEqual(airborne["cargo_mass_kg"], 1)
+        self.assertIsNone(airborne["cargo_load_kg"])
         mujoco.mj_step(model, data, nstep=500)
         mujoco.mj_forward(model, data)
         sample = monitor.sample(data)
         self.assertEqual((sample["cargo_state"], sample["cargo_rack"]), ("overhang", 5))
         self.assertAlmostEqual(sample["cargo_margin_m"], -0.10, delta=0.002)
         self.assertAlmostEqual(sample["cargo_support_n"], 9.81, delta=0.05)
+        self.assertAlmostEqual(sample["cargo_load_kg"], 1, delta=.005)
 
     def test_empty_rack_is_a_valid_scene(self):
         model, _ = build(four_aisles=True, cargo_layout="empty")
@@ -136,6 +140,8 @@ class AisleTest(unittest.TestCase):
         last = rows[-1]
         self.assertEqual(last["result"], "timeout")
         self.assertEqual(last["cargo_state"], "empty")
+        self.assertIsNone(last["cargo_mass_kg"])
+        self.assertIsNone(last["cargo_load_kg"])
         self.assertIsNone(last["cargo_top_m"])
         self.assertAlmostEqual(last["base_x_m"], data.body("base").xpos[0])
         self.assertEqual(last["phase"], "drive_to_lift")

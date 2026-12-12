@@ -83,7 +83,9 @@ function show(i){
  $("completion").textContent=String(r.completed_lanes??"—")+" / 4 완료";
  $("position").textContent="위치 ("+fmt(r.base_x_m)+", "+fmt(r.base_y_m)+") m";
  const cargo=(states[r.cargo_state]||"기록 없음")+(r.cargo_rack?" · "+r.cargo_rack+"번 선반":"");
- const pairs=[["주행 속도",unit(r.base_speed_m_s,"m/s")],["리프트",unit(r.lift_m,"cm",1,100)],["전방 거리",r.front_range_m===null?"반사 없음":unit(r.front_range_m,"m")],["화물 상태",cargo],["선반 상판",unit(r.rack_height_m,"m")],["화물 꼭대기",unit(r.cargo_top_m,"m")],["수직 지지력",unit(r.cargo_support_n,"N")],["상판 가장자리 여유",unit(r.cargo_margin_m,"cm",1,100)]];
+ const pairs=[["주행 속도",unit(r.base_speed_m_s,"m/s")],["리프트",unit(r.lift_m,"cm",1,100)],["전방 거리",r.front_range_m===null?"반사 없음":unit(r.front_range_m,"m")],["화물 상태",cargo],["선반 상판",unit(r.rack_height_m,"m")],["화물 꼭대기",unit(r.cargo_top_m,"m")],
+              ["화물 질량",unit(r.cargo_mass_kg,"kg",3)],["안정 시 선반 하중",unit(r.cargo_load_kg,"kg",3)],
+              ["수직 지지력",unit(r.cargo_support_n,"N")],["상판 가장자리 여유",unit(r.cargo_margin_m,"cm",1,100)]];
  if(finite(r.brake_trigger_m))pairs.push(["감속 시작 거리",unit(r.brake_trigger_m,"m")]);
  const metrics=$("metrics");metrics.replaceChildren();
  for(const [label,value] of pairs){const div=document.createElement("div"),dt=document.createElement("dt"),dd=document.createElement("dd");div.className="line";dt.textContent=label;dd.textContent=value;div.append(dt,dd);metrics.append(div)}

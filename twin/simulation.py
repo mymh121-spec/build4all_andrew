@@ -19,6 +19,17 @@ def step_budget(seconds, timestep):
     return Fraction(str(seconds)) // Fraction(str(timestep))
 
 
+def supported_kg(force_n, gravity_z):
+    """Static-equivalent support load, excluding the support's own weight."""
+    gravity = abs(float(gravity_z))
+    return round(float(force_n) / gravity, 6) if gravity else None
+
+
+def above_load_limit(load_kg, max_load_kg):
+    """Allow half of the displayed 0.001 kg step for contact solver noise only."""
+    return max_load_kg is not None and load_kg is not None and load_kg > max_load_kg + .0005
+
+
 def check_state(data):
     for index in np.flatnonzero(data.warning.number):
         raise FloatingPointError(mujoco.mjtWarning(int(index)).name)
