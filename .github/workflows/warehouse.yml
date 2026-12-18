@@ -1,0 +1,67 @@
+name: 창고 시뮬레이션
+on:
+  push:
+    paths: ['twin/**', 'tests/**', 'requirements*.txt', '.github/workflows/**', 'docs/*.html']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warehouse:
+    name: '리눅스 · ${{ matrix.group }}'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2, 3, 4, 5, 6, 7, lab, physical]
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: google-deepmind/mujoco_menagerie
+          ref: 526cc497b73413ecd990200b926be9357c6e6b26
+          path: third_party/mujoco_menagerie
+          sparse-checkout: unitree_g1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 'requirements*.txt'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xauth libgl1-mesa-dri libglfw3
+          python -m pip install -r requirements-lab.txt
+      - name: 회귀 시험
+        if: matrix.group != 'lab' && matrix.group != 'physical'
+        run: xvfb-run -a python tests/regression_group.py ${{ matrix.group }} 8
+      - name: 다중 로봇과 통신
+        if: matrix.group == 'lab'
+        run: |
+          python twin/benchmark_lab.py
+          python twin/bridges.py mqtt opcua
+      - name: 오배치와 하중 시험
+        if: matrix.group == 'physical'
+        run: xvfb-run -a python tests/physical_scenarios.py
+  ros:
+    name: ROS 2
+    runs-on: ubuntu-24.04
+    container: ros:humble-ros-base
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          source /opt/ros/humble/setup.bash
+          python3 twin/bridges.py ros2

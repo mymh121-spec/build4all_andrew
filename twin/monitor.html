@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>물류 관제 실습</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f0;color:#183b38;font:15px/1.5 system-ui,sans-serif}
+header{background:#123734;color:white;padding:24px 5%;display:flex;align-items:center;justify-content:space-between}
+h1,h2{margin:0 0 10px;letter-spacing:-.04em}h1{font-size:26px}h2{font-size:18px}
+main{max-width:1320px;margin:22px auto;padding:0 4%}
+section,article{background:white;border:1px solid #dae2dd;border-radius:12px;padding:18px}
+#cards,.panel,form{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+article{flex:1;min-width:130px}strong{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+button,select,input{background:white;color:#16413c;border:1px solid #b0c9c0;border-radius:6px;padding:8px;font:inherit}
+button{cursor:pointer}#play,button[type=submit]{background:#097661;color:white;border:0;padding:9px 20px}
+#map{display:grid;gap:2px;margin:14px 0}.cell{border-radius:3px;aspect-ratio:1;display:grid;place-items:center;
+background:#f0f4f2;font:bold clamp(7px,1vw,13px) system-ui;min-width:0;cursor:pointer}
+.rack{background:#9aafaa}.bot{color:white;border-radius:50%;background:#12675d}.alert,.closed{background:#c05426;color:white}
+.dock{background:#ecd594}.pick{outline:2px solid #0f9679;outline-offset:-2px}.mapbox{flex:2;min-width:min(100%,420px)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:7px 5px;border-bottom:1px solid #e5ede7;text-align:left;white-space:nowrap}
+aside{color:#566c65}output{color:#95411b}form{align-items:center}
+</style>
+<header><div>모의 창고 · WMS<h1>로봇 운행 현황</h1></div><div><button id="next">1초 진행</button> <button id="play">자동 진행</button></div></header>
+<main><div id="cards"></div><div class="panel"><section class="mapbox">
+<h2>통로와 적재장</h2><aside>회색은 선반, 노랑은 목적지, 주황은 차단 또는 센서 경보입니다. 빈 통로를 누르면 예약 차량이 지나간 뒤 30초간 차단합니다.</aside>
+<div id="map"></div><aside id="hot"></aside></section>
+<section style="flex:1;overflow:auto"><h2>로봇별 상태</h2><table><thead><tr><th>번호</th><th>주문</th><th>잔량</th><th>대기</th><th>상태</th></tr></thead><tbody></tbody></table></section></div>
+<section><h2>모의 주문 등록</h2><form>
+<label>주문 번호 <input id="key" required maxlength="48" placeholder="예시 A-103" pattern="[A-Za-z0-9_\-]+"></label>
+<label>선반 앞 칸 <select id="pick"></select></label><label>목적지 <select id="dock"><option>A</option><option>B</option></select></label>
+<button type="submit">추가</button><a href="/api/orders" target="_blank">주문 기록</a></form>
+<output role="status"></output></section></main>
+<script>
+const $=id=>document.getElementById(id),msg=document.querySelector("output");
+let auto=false,pending=false;
+function node(tag,text,cls=""){
+ const n=document.createElement(tag);n.textContent=text;n.className=cls;return n
+}
+async function api(route,body){
+ const r=await fetch("/api/"+route,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});
+ const v=await r.json();if(!r.ok)throw new Error(v.error);return v
+}
+async function act(route,body){
+ try{
+  const r=await api(route,body);
+  if(route==="orders")msg.value=r.created?"주문 등록 완료":"기존 주문입니다.";
+  if(route==="close")msg.value=r.closure[0]+"번 칸 차단 예정 "+r.closure[1]+"~"+r.closure[2]+"초";
+  await refresh()
+ }catch(e){msg.value=e.message}
+}
+function setAuto(value){auto=value;$("play").textContent=value?"일시 정지":"자동 진행"}
+async function refresh(){
+ const s=await api("status");
+ if(s.result!=="running"){setAuto(false);msg.value=s.result==="completed"?"전체 작업 완료":"작업 중단 · "+s.result}
+ const stats=[["모의 시간",s.tick+"초"],["완료 / 전체",s.completed+" / "+s.orders],["시간당 처리",s.per_hour+"건"],["누적 대기",s.wait_s+"초"],["누적 충전",s.charge_s+"초"]];
+ $("cards").replaceChildren(...stats.map(([label,v])=>{let card=node("article",label);card.append(node("strong",v));return card}));
+ if(!$("pick").options.length)s.picks.forEach(c=>$("pick").add(new Option(c,c)));
+ $("map").style.gridTemplateColumns="repeat("+s.width+",1fr)";
+ const cells=Array.from({length:s.width*s.height},(_,c)=>{
+  const robot=s.fleet.find(r=>r.cell===c),dock=Object.keys(s.docks).find(k=>s.docks[k]===c);
+  let cls=robot?(robot.alerts.length?"bot alert":"bot"):s.racks.includes(c)?"rack":dock?"dock":"";
+  if(s.closed.some(([p,a,b])=>c===p&&a<=s.tick&&s.tick<b))cls="closed";
+  const n=node("div",robot?.id||dock||"","cell "+cls+(c===+$("pick").value?" pick":""));
+  n.title=c+"번 칸";if(!cls&&c>=s.width)n.onclick=()=>act("close",{cell:c,seconds:30});return n
+ });
+ $("map").replaceChildren(...cells);
+ $("hot").textContent="대기 상위 구간 · "+(s.bottlenecks.map(([c,v])=>c+"번 칸 "+v+"초").join(", ")||"없음");
+ document.querySelector("tbody").replaceChildren(...s.fleet.map(r=>{
+  let tr=node("tr","");const alert=r.alerts.map(a=>a==="battery"?"방전":"모터").join(" ");
+  [r.id,r.order||"—",r.battery+"%",r.wait_s+"초",alert||(r.charging?"충전":r.order?"운행":"대기")].forEach(v=>tr.append(node("td",v)));
+  if(alert)tr.className="alert";return tr
+ }))
+}
+document.querySelector("form").onsubmit=e=>{e.preventDefault();act("orders",{id:$("key").value,pick:+$("pick").value,dock:$("dock").value})};
+$("play").onclick=()=>setAuto(!auto);$("next").onclick=()=>act("step",{steps:1});$("pick").onchange=refresh;
+setInterval(async()=>{if(pending)return;pending=true;try{if(auto)await act("step",{steps:1});else await refresh()}catch(e){msg.value=e.message}finally{pending=false}},500);
+refresh().catch(e=>msg.value=e.message);
+</script></html>
