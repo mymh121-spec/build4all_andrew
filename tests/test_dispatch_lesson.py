@@ -1,13 +1,9 @@
 """출고 실습과 주문 내보내기를 브라우저에서 확인한다."""
-import os
-from pathlib import Path
-import re
-import shutil
-import subprocess
-import tempfile
+import json
 import unittest
 
-DOCS = Path(__file__).resolve().parents[1] / "docs"
+from warehouse_browser import DOCS, run_page
+
 HELPERS = """
 const byId=id=>document.getElementById(id);
 const check=(condition,message)=>{if(!condition) throw new Error(message)};
@@ -102,28 +98,7 @@ limitKg("0.22");check(byId("save").disabled,"overweight SKU on earlier day");
 
 class BrowserDispatchTest(unittest.TestCase):
     def check_page(self, name, script):
-        edge = Path(os.environ.get("ProgramFiles(x86)", "")) / "Microsoft/Edge/Application/msedge.exe"
-        browser = (os.environ.get("CHROME_BIN") or shutil.which("chromium") or
-                   shutil.which("google-chrome") or (str(edge) if edge.is_file() else None))
-        if not browser:
-            self.skipTest("requires Chromium or CHROME_BIN")
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            shutil.copy(DOCS / "sku.js", folder)
-            page = folder / name
-            source = (DOCS / name).read_text(encoding="utf8")
-            probe = ("<script>(async()=>{const out=document.createElement('output');out.id='verdict';"
-                     "document.body.append(out);try{" + HELPERS + script +
-                     "out.textContent='PASS'}catch(err){out.textContent=String(err)}})()</script>")
-            page.write_text(source.replace("</body>", probe + "</body>"), encoding="utf8")
-            proc = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run",
-                                   "--disable-background-networking", "--no-default-browser-check",
-                                   "--disable-extensions", "--user-data-dir=" + str(folder / "browser"),
-                                   "--virtual-time-budget=7000", "--dump-dom", page.as_uri() + "?lang=en"],
-                                  capture_output=True, timeout=90, check=True)
-            verdict = re.search(r'<output id="verdict">([^<]*)</output>', proc.stdout.decode("utf8"))
-            self.assertIsNotNone(verdict, "browser test script did not finish")
-            self.assertEqual(verdict[1], "PASS")
+        run_page(name, HELPERS + script, query="?lang=en")
 
     def test_prediction_recovery_and_comparison(self):
         self.check_page("dispatch-lab.html", LESSON)
@@ -132,9 +107,14 @@ class BrowserDispatchTest(unittest.TestCase):
         self.check_page("shipping-orders.html", ORDERS)
 
     def test_robot_file_export(self):
-        self.check_page("robot-config.html", """
-const initial=JSON.parse(byId("json").textContent);
-check(initial.robots.R1.battery.capacity_ah===20 && initial.robots.R2.battery.nominal_voltage_v===48,"사양");
+        example = DOCS.parent / "examples/robots/fleet.json"
+        expected = json.loads(example.read_text(encoding="utf8"))
+        del expected["$schema"]
+        expected["robots"]["R1"]["battery"]["pack_id"] = "SPARE"
+        expected["robots"]["R1"]["battery"]["low_pct"] = 20
+        expected["robots"]["R2"]["upper_body"] = {"format": "mjcf", "file": "modules/housing.xml"}
+        script = """
+check(document.documentElement.scrollWidth<=innerWidth,"가로 넘침");
 check(byId("R1estimate").textContent.includes("432.0 Wh"),"유효 에너지");
 change("R1pack","PACK-48-02");check(byId("save").disabled,"중복 팩 번호");
 change("R1pack","SPARE");change("R1low_pct","95");check(byId("save").disabled,"역전된 충전 기준");
@@ -142,10 +122,16 @@ change("R1low_pct","20");change("R2format","mjcf");change("R2file","../bad.xml")
 check(byId("save").disabled,"상위 폴더 경로");
 change("R2file","modules/housing.xml");check(!byId("save").disabled,"저장 활성화");
 let download;
-HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(r=>r.json())};
-byId("save").click();const result=await download;
-check(result.robots.R2.upper_body.file==="modules/housing.xml" && result.robots.R1.battery.pack_id==="SPARE","파일 내용");
-""")
+HTMLAnchorElement.prototype.click=function(){
+    check(this.download==="robots.json","설정 파일명");
+    download=fetch(this.href).then(r=>r.json());
+};
+byId("save").click();
+return await download;
+"""
+        for width in (1240, 390):
+            with self.subTest(width=width):
+                self.assertEqual(run_page("robot-config.html", HELPERS + script, width), expected)
 
     def test_cart_and_pallet_limits_in_kg(self):
         self.check_page("shipping-orders.html", KG_ORDERS)

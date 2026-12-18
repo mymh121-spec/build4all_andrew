@@ -177,6 +177,8 @@ python twin/run_warehouse.py --touch-box # 승강 후 왼손 검지로 상자에
 
 `--to-tray --timeout 18`은 이송 중 실패를 재현한다. 18초 시점에 상자가 트레이 중심에서 23.38 cm 떨어져 있고 베이스가 움직여서 `unmet_conditions`에 `tray_center`와 `base_speed`가 기록된다. 이송 중 로봇이 작업대나 선반에 닿으면 `furniture_contact`에 접촉한 물체 이름을, 보조 스프링이 4 cm 이상 늘어나면 `lost_assisted_grip`에 이격 거리를 기록한다.
 
+전체 시험에는 `requirements-lab.txt`의 패키지와 Chrome, Chromium 또는 Edge가 필요하다. 브라우저가 자동으로 감지되지 않으면 `CHROME_BIN` 환경 변수에 실행 파일 경로를 지정한다.
+
 ```sh
 python -m unittest discover -s tests -v   # 한글 경로, 배치, 주행·승강·접촉, 실패 경로 검증
 python twin/build_scene.py               # G1 전체 장면 컴파일
