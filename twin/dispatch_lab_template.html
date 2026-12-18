@@ -19,7 +19,13 @@ button{background:var(--green);color:white;font-weight:650;cursor:pointer}button
 <label><span data-i="condition"></span> <select id="mode"><option value="blank" data-i="blank"></option><option value="swapped" data-i="swapped"></option></select></label>
 <label><span data-i="who"></span> <select id="guess"><option value="" data-i="choose"></option><option value="both" data-i="both"></option><option value="peer" data-i="peer"></option><option value="stop" data-i="stop"></option></select></label>
 <button id="reveal" disabled data-i="check"></button>
-<div id="result" hidden><p id="feedback" class="message" role="status"></p><div id="changed"></div></div></section>
+<div id="result" hidden><p id="feedback" class="message" role="status"></p><div id="changed"></div>
+<h3>카메라 판독부터 적재까지</h3>
+<p>슬라이더를 옮겨 카메라가 실제로 읽은 순서를 확인하세요. 표의 적재 확인 시각은 로봇이 물건을 내려놓고 지지를 확인한 뒤의 기록입니다.</p>
+<img id="capture" width="320" height="240" style="max-width:100%;height:auto;border-radius:8px" alt="로봇 카메라 원본">
+<p id="caption" role="status"></p>
+<input aria-label="카메라 판독 순서" id="cursor" type="range" min="0" value="0" style="width:100%;accent-color:#176352">
+</div></section>
 <section id="recovery" hidden><h2 data-i="recover"></h2><p data-i="heldOrder"></p>
 <div id="labelStep"><label><input type="checkbox" id="restore"><span data-i="restore"></span></label>
 <p data-i="ledger"></p></div>
@@ -76,6 +82,17 @@ function showRun(target,data,t,highlight=false){
  const classes=highlight?data.reads.map(e=>e.phase==="withdraw"?"loaded":"held"):[];
  target.replaceChildren(paragraph(summary),table(t.labels,rows,classes));
 }
+function showFrame(){
+ const run=evidence[el("mode").value], cursor=el("cursor");
+ cursor.max=run.frames.length-1;
+ const f=run.frames[cursor.value];
+ const names={_reader:"선반",_item_reader:"품목",_package_reader:"포장 전체",_cart_reader:"카트"};
+ el("capture").src="data:image/webp;base64,"+f.image;
+ const receipt=run.reads.find(e=>e.robot===f.robot && e.phase==="withdraw");
+ el("caption").textContent=[f.t_s+"초",f.robot,names[f.lens],f.code||"판독 불가",
+   receipt?"적재 확인 "+receipt.t_s+"초":"칸 보류"].join(" · ");
+}
+el("cursor").oninput=showFrame;
 function render(){
  const t=words, mode=el("mode").value, run=evidence[mode];
  document.title=t.title;
@@ -85,6 +102,7 @@ function render(){
  if(answered){
   el("feedback").textContent=[el("guess").value==="peer"?t.right:t.again,mode==="blank"?t.observedBlank:t.observedSwap,t.peerLoaded].join(" ");
   showRun(el("changed"),run,t,true);
+  showFrame();
  }
  el("recovery").hidden=!answered;
  el("labelStep").hidden=mode!=="blank";
@@ -110,7 +128,7 @@ function render(){
   el("policyResults").replaceChildren(table(t.policyHeaders,rows),paragraph(t.interpret));
  }
 }
-function resetAnswer(){answered=false;attempted=false;el("restore").checked=false;el("action").value="";render()}
+function resetAnswer(){answered=false;attempted=false;el("cursor").value=0;el("restore").checked=false;el("action").value="";render()}
 el("restore").onchange=()=>{attempted=false;render()};
 el("mode").onchange=()=>{el("guess").value="";resetAnswer()};
 el("guess").onchange=resetAnswer;

@@ -1,11 +1,14 @@
 """카메라 판독과 카트 이동, SQLite 원장으로 한국어 실습을 생성한다."""
 import argparse
+import base64
 from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
 
 import mujoco
+import cv2
+import numpy as np
 from fleet import run
 from fleet_scene import build_fleet
 from sector_stock import battery_levels, cart_record, dispatch, put, resolve_issue, setup
@@ -24,6 +27,17 @@ def seed(db, inventory):
 
 def observe(db, *, swapped=False, blank=False, policy="queue"):
     events = []
+    frames = []
+
+    def capture(time, robot, lens, frame, detector, code):
+        # 두 실습에서 예측을 마친 뒤에만 공개할 원본 카메라 기록이다.
+        if blank or swapped:
+            bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            ok, data = cv2.imencode(".webp", bgr, [cv2.IMWRITE_WEBP_QUALITY, 101])
+            if not ok or not np.array_equal(bgr, cv2.imdecode(data, cv2.IMREAD_COLOR)):
+                raise ValueError("판독 프레임 무손실 저장 실패")
+            frames.append(dict(robot=robot, t_s=round(time, 3), lens=lens, code=code,
+                               image=base64.b64encode(data).decode("ascii")))
 
     def simulate(stock, tasks):
         station = cart_record(db, DAY).get("station", "P-01")
@@ -31,7 +45,7 @@ def observe(db, *, swapped=False, blank=False, policy="queue"):
         if blank:
             model.geom_matid[model.geom("unit1_label").id] = -1
         return run(model, mujoco.MjData(model), tasks, 700, stock=stock, order=ORDER,
-                   battery_percent=battery_levels(db), dispatch_policy=policy, on_log=events.append)
+                   battery_percent=battery_levels(db), dispatch_policy=policy, on_log=events.append, on_read=capture)
 
     report = dispatch(db, DAY, ORDER, simulate)
     if report["result"] not in ("passed", "partial") or report["robot_contacts"]:
@@ -43,7 +57,7 @@ def observe(db, *, swapped=False, blank=False, policy="queue"):
                FROM movements WHERE action='ship' AND ship_date=? ORDER BY seq""", (DAY,))]
     if report["verified_packages"] != len(shipped) or len({r["unit"] for r in shipped}) != len(shipped):
         raise RuntimeError("Duplicate or missing shipment receipt")
-    return dict(reads=reads, shipments=shipped, count=len(shipped), missing=report["outstanding"],
+    return dict(reads=reads, frames=frames, shipments=shipped, count=len(shipped), missing=report["outstanding"],
                 cart=report["cart_id"], station=report["cart"]["station"], moves=report["cart"]["moves"],
                 time=report["t_s"], waits=report["waiting_s"], contacts=report["robot_contacts"])
 

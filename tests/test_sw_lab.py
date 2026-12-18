@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "twin"))
 import numpy as np
-from sector_stock import dispatch, put, setup, write_report
+from sector_stock import connect, dispatch, put, setup, write_report
 from simulation import above_load_limit
 from traffic_lab import (create, run, path, step, digest, checkpoint, restore, reserve,
                          add_order, close_road, PICKS, WIDTH)
@@ -20,6 +20,55 @@ from wms_lab import serve
 
 
 class Ledger(unittest.TestCase):
+    def test_lateral_error_uses_backward_leg(self):
+        from types import SimpleNamespace
+        from fleet import Carrier
+        base = SimpleNamespace(xpos=np.array([0., .088, 0.]), xmat=np.eye(3).ravel())
+        carrier = SimpleNamespace(base=base, correcting=False, integral=0., gyro=np.zeros(3))
+        drive, turn = Carrier.align(carrier, (0., 0.), 0, .01)
+        self.assertLess(drive, 0)
+        self.assertEqual(turn, 0)
+        base.xpos[0] = -.56
+        drive, turn = Carrier.align(carrier, (0., 0.), 0, .01)
+        self.assertGreater(drive, 0)
+        self.assertLess(turn, 0)
+
+    def test_history_filters_conditions(self):
+        import mujoco
+        from fleet_reach import draw_history
+        from probe_lab import save, markers
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        params = dict(robot="R1", mass_kg=.2)
+        sector = "1-R-2-1"
+        save(db, dict(**params, sector=sector, result="placed", controller="pid", start_pct=100,
+                      sku="PARTS", slot=1, friction=1, com_mm=0, timeout=180))
+        history = markers(db, params, "pid", 180)
+        self.assertTrue(history[sector])
+        self.assertIsNone(markers(db, dict(params, robot="R2"), "pid", 180)[sector])
+        self.assertIsNone(markers(db, params, "pid", 300)[sector])
+        scene = mujoco.MjvScene(mujoco.MjModel.from_xml_string("<mujoco/>"), maxgeom=100)
+        draw_history(scene, history)
+        self.assertEqual(scene.ngeom, len(history))
+
+    def test_upgrade_keeps_shelf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "legacy.sqlite3"
+            db = connect(file, create=True)
+            with db:
+                setup(db)
+                put(db, "1-R-2-1", "PARTS", 1)
+                db.execute("DROP TABLE failed_runs")
+                db.execute("PRAGMA user_version=12")
+            db.close()
+            db = connect(file)
+            try:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 13)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM failed_runs").fetchone()[0], 0)
+                self.assertEqual(db.execute("SELECT sku FROM units").fetchone()[0], "PARTS")
+            finally:
+                db.close()
+
     def test_decimal_boundary(self):
         for cap, at, over in ((.4, .400500, .400501), (.72, .720500, .720501)):
             self.assertFalse(above_load_limit(at, cap))
@@ -135,6 +184,10 @@ class Planning(unittest.TestCase):
         job = dict(id="first", pick=PICKS[0], dock="A")
         self.assertTrue(post("orders", job)["created"])
         self.assertFalse(post("orders", job)["created"])
+        self.assertEqual(post("pack", {"grams": 240})["placements"][0]["id"], "first")
+        self.assertEqual(s["pending"], ["first"])
+        with self.assertRaises(HTTPError):
+            post("pack", {"grams": 1})
         with self.assertRaises(HTTPError):
             post("orders", dict(job, dock="B"))
         with self.assertRaises(HTTPError):

@@ -1,6 +1,5 @@
 """통로를 격자화한 물류 계획 시험. 한 칸 이동에 모의 1초를 쓴다."""
 import argparse
-from collections import Counter
 from hashlib import sha256
 import heapq
 import json
@@ -13,6 +12,7 @@ RACKS = {y * WIDTH + x for y in (2, 4, 6, 8) for x in range(1, 21) if x % 5}
 ROAD = set(range(WIDTH, HEIGHT * WIDTH)) - RACKS
 PICKS = sorted(c - WIDTH for c in RACKS)
 DOCKS = {"A": 11 * WIDTH + 3, "B": 11 * WIDTH + 18}
+PACKABLE = ("PARTS", "SUPPLIES", "LONG_BOX", "ROLL_TRAY")
 STEPS = (1, -1, WIDTH, -WIDTH, 0)
 HORIZON = 65
 
@@ -95,7 +95,10 @@ def add_order(s, order):
     if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", key)
             or type(pick) is not int or pick not in PICKS or dock not in ("A", "B")):
         raise ValueError("주문 번호, 선반 위치 또는 목적지가 잘못되었습니다.")
-    info = dict(id=key, pick=pick, dock=dock)
+    sku = order.get("sku", PACKABLE[PICKS.index(pick) % len(PACKABLE)])
+    if sku not in PACKABLE:
+        raise ValueError("모의 카트가 지원하는 품목을 선택하세요.")
+    info = dict(id=key, pick=pick, dock=dock, sku=sku)
     if key in s["orders"]:
         if s["orders"][key] != info:
             raise ValueError("같은 번호의 주문 내용이 다릅니다.")

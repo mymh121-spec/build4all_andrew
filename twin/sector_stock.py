@@ -92,7 +92,7 @@ def connect(path, *, create=False):
     db.execute("PRAGMA foreign_keys=ON")
     try:
         if (
-            db.execute("PRAGMA user_version").fetchone()[0] < 12
+            db.execute("PRAGMA user_version").fetchone()[0] < 13
             and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'").fetchone()
         ):
             with db:
@@ -166,7 +166,7 @@ def upgrade_item_history(db):
                spec TEXT NOT NULL)""")
     if "expected_cart_id" not in {c[1] for c in db.execute("PRAGMA table_info(load_refusals)")}:
         db.execute("ALTER TABLE load_refusals ADD COLUMN expected_cart_id TEXT")
-    db.execute("PRAGMA user_version=12")
+    db.execute("PRAGMA user_version=13")
 
 
 def product_catalog(db):

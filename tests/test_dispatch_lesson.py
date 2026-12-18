@@ -22,6 +22,9 @@ change("guess","stop"); byId("reveal").click();
 check(byId("feedback").textContent.includes("두 로봇의 기록"),"incorrect prediction feedback");
 check(byId("changed").querySelector("tr.held").textContent.includes("판독 불가"),"held slot");
 check(byId("changed").querySelector("tr.loaded").textContent.includes("SUPPLIES"),"peer shipment");
+check(+byId("cursor").max>1 && byId("capture").src.startsWith("data:image/webp"),"원본 카메라 기록");
+change("cursor",byId("cursor").max,"input");
+check(byId("caption").textContent.includes("적재 확인"),"적재 시각");
 change("guess","peer"); byId("reveal").click();
 check(byId("feedback").textContent.startsWith("맞았습니다."),"correct prediction");
 change("action","correct");byId("tryAction").click();
@@ -41,7 +44,7 @@ change("action","correct"); byId("tryAction").click();
 check(!byId("recovered").hidden && byId("recovered").textContent.includes("SUPPLIES #3"),"existing receipt");
 check(byId("recovered").textContent.includes("보관장 → P-01 → 출고장"),"resumed cart route");
 
-check(document.documentElement.lang==="ko" && byId("feedback").textContent.includes("맞았습니다"),"language switch");
+check(document.documentElement.lang==="ko" && byId("feedback").textContent.includes("맞았습니다"),"한국어 정답 안내");
 check(byId("recovered").textContent.includes("부족") || byId("recovered").textContent.includes("미피킹 없음"),"Korean recovery");
 byId("showCompare").click();
 const results=byId("policyResults").querySelectorAll("tbody tr");
@@ -114,9 +117,10 @@ class BrowserDispatchTest(unittest.TestCase):
                      "out.textContent='PASS'}catch(err){out.textContent=String(err)}})()</script>")
             page.write_text(source.replace("</body>", probe + "</body>"), encoding="utf8")
             proc = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run",
+                                   "--disable-background-networking", "--no-default-browser-check",
                                    "--disable-extensions", "--user-data-dir=" + str(folder / "browser"),
                                    "--virtual-time-budget=7000", "--dump-dom", page.as_uri() + "?lang=en"],
-                                  capture_output=True, timeout=45, check=True)
+                                  capture_output=True, timeout=90, check=True)
             verdict = re.search(r'<output id="verdict">([^<]*)</output>', proc.stdout.decode("utf8"))
             self.assertIsNotNone(verdict, "browser test script did not finish")
             self.assertEqual(verdict[1], "PASS")

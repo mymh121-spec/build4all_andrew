@@ -346,7 +346,7 @@ class LedgerTest(unittest.TestCase):
         old.close()
         upgraded = connect(path)
         self.addCleanup(upgraded.close)
-        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 13)
         self.assertEqual(
             tuple(upgraded.execute("SELECT scanned,scanned_sku FROM movements").fetchone()), ("1-R-2-2", None)
         )

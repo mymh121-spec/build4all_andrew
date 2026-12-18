@@ -25,9 +25,16 @@ aside{color:#566c65}output{color:#95411b}form{align-items:center}
 <section style="flex:1;overflow:auto"><h2>로봇별 상태</h2><table><thead><tr><th>번호</th><th>주문</th><th>잔량</th><th>대기</th><th>상태</th></tr></thead><tbody></tbody></table></section></div>
 <section><h2>모의 주문 등록</h2><form>
 <label>주문 번호 <input id="key" required maxlength="48" placeholder="예시 A-103" pattern="[A-Za-z0-9_\-]+"></label>
+<label>품목 <select id="sku"></select></label>
 <label>선반 앞 칸 <select id="pick"></select></label><label>목적지 <select id="dock"><option>A</option><option>B</option></select></label>
 <button type="submit">추가</button><a href="/api/orders" target="_blank">주문 기록</a></form>
-<output role="status"></output></section></main>
+<output role="status"></output></section>
+<section style="margin-top:16px;overflow:auto"><h2>대기 주문 3차원 적재안</h2>
+<p>현재 대기 순서대로 최대 8개를 계산합니다. 출고와 재고 기록에는 영향을 주지 않습니다.</p>
+<label>카트당 한도(g) <input id="cap" type="number" min="1" max="10000" value="800"></label>
+<button id="pack">배치 계산</button><p id="summary" role="status"></p>
+<table><thead><tr><th>카트</th><th>주문</th><th>품목</th><th>질량(g)</th><th>시작 좌표 x, y, z(mm)</th><th>크기(mm)</th></tr></thead>
+<tbody id="layout"></tbody></table></section></main>
 <script>
 const $=id=>document.getElementById(id),msg=document.querySelector("output");
 let auto=false,pending=false;
@@ -53,6 +60,7 @@ async function refresh(){
  const stats=[["모의 시간",s.tick+"초"],["완료 / 전체",s.completed+" / "+s.orders],["시간당 처리",s.per_hour+"건"],["누적 대기",s.wait_s+"초"],["누적 충전",s.charge_s+"초"]];
  $("cards").replaceChildren(...stats.map(([label,v])=>{let card=node("article",label);card.append(node("strong",v));return card}));
  if(!$("pick").options.length)s.picks.forEach(c=>$("pick").add(new Option(c,c)));
+ if(!$("sku").options.length)s.skus.forEach(k=>$("sku").add(new Option(k,k)));
  $("map").style.gridTemplateColumns="repeat("+s.width+",1fr)";
  const cells=Array.from({length:s.width*s.height},(_,c)=>{
   const robot=s.fleet.find(r=>r.cell===c),dock=Object.keys(s.docks).find(k=>s.docks[k]===c);
@@ -69,7 +77,19 @@ async function refresh(){
   if(alert)tr.className="alert";return tr
  }))
 }
-document.querySelector("form").onsubmit=e=>{e.preventDefault();act("orders",{id:$("key").value,pick:+$("pick").value,dock:$("dock").value})};
+document.querySelector("form").onsubmit=e=>{e.preventDefault();act("orders",{id:$("key").value,pick:+$("pick").value,dock:$("dock").value,sku:$("sku").value})};
+$("pack").onclick=async()=>{
+ setAuto(false);$("layout").replaceChildren();$("summary").textContent="계산 중";
+ try{
+  const v=await api("pack",{grams:+$("cap").value});
+  $("summary").textContent="계산 시점의 적재안 · 카트 "+v.carts+"대 · "+(v.status==="OPTIMAL"?"최소 대수 확인":"시간 내 찾은 배치");
+  for(const b of v.placements){
+   const tr=node("tr","");
+   [b.route+" / "+(b.cart+1),b.id,b.sku,b.grams,b.mm.join(", "),b.size.join(" × ")].forEach(k=>tr.append(node("td",k)));
+   $("layout").append(tr)
+  }
+ }catch(e){$("summary").textContent=e.message}
+};
 $("play").onclick=()=>setAuto(!auto);$("next").onclick=()=>act("step",{steps:1});$("pick").onchange=refresh;
 setInterval(async()=>{if(pending)return;pending=true;try{if(auto)await act("step",{steps:1});else await refresh()}catch(e){msg.value=e.message}finally{pending=false}},500);
 refresh().catch(e=>msg.value=e.message);

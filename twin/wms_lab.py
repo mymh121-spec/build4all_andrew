@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 
-from traffic_lab import (DOCKS, HEIGHT, PICKS, RACKS, WIDTH, add_order, checkpoint,
+from traffic_lab import (DOCKS, HEIGHT, PACKABLE, PICKS, RACKS, WIDTH, add_order, checkpoint,
                          close_road, create, metrics, restore, run)
 
 
@@ -35,7 +35,8 @@ def serve(state, port, file=None):
                 return self.reply(200, Path(__file__).with_name("monitor.html").read_bytes(), True)
             if self.path == "/api/status":
                 return self.reply(200, dict(**telemetry(state), width=WIDTH, height=HEIGHT, picks=PICKS,
-                                            racks=sorted(RACKS), docks=DOCKS, closed=state["closed"]))
+                                            racks=sorted(RACKS), docks=DOCKS, closed=state["closed"],
+                                            skus=PACKABLE))
             if self.path == "/api/orders":
                 return self.reply(200, dict(orders=state["orders"], pending=state["pending"], done=state["done"]))
             self.reply(404, {"error": "경로를 확인하세요."})
@@ -57,6 +58,16 @@ def serve(state, port, file=None):
                 if self.path == "/api/orders":
                     created = add_order(state, data)
                     result = {"created": created, "id": data["id"]}
+                elif self.path == "/api/pack":
+                    from optimization import pack
+                    grams = data.get("grams", 800)
+                    if type(grams) is not int or not 1 <= grams <= 10000:
+                        raise ValueError("카트 한도를 1~10000 g 사이로 입력하세요.")
+                    batch = [state["orders"][key] for key in state["pending"][:8]]
+                    if not batch:
+                        raise ValueError("대기 주문이 없습니다.")
+                    items = [(item["id"], item["sku"], item["dock"]) for item in batch]
+                    return self.reply(200, pack(items, grams, seconds=2))
                 elif self.path == "/api/step":
                     steps = data.get("steps", 1)
                     if type(steps) is not int or not 1 <= steps <= 100:

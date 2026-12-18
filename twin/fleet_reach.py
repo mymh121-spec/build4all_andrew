@@ -61,6 +61,21 @@ def draw_reach(scene, model, data, selection):
     return "\n".join(legends)
 
 
+def draw_history(scene, history):
+    """첫 칸 위에 이전 시험 결과를 표시한다. 물리 장면과 카메라에는 추가하지 않는다."""
+    from fleet_scene import slot_xy, SECTORS, LEVEL_HEIGHTS
+    colors = {None: (.59, .62, .66, 1.), True: (.1, .9, .36, 1.), False: (1., .24, .04, 1.)}
+    for sector, placed in history.items():
+        if scene.ngeom >= scene.maxgeom:
+            break
+        z = LEVEL_HEIGHTS[SECTORS[sector].level - 1] + .13
+        position = np.array([*slot_xy(sector, 1), z])
+        dot = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(dot, mujoco.mjtGeom.mjGEOM_SPHERE, [.035] * 3, position, _IDENTITY, colors[placed])
+        dot.emission = .55
+        scene.ngeom += 1
+
+
 def configure_camera(cam, model, selection, *, side=None):
     """Set the initial view only. A single selection tracks its base by default."""
     if selection in COLORS:

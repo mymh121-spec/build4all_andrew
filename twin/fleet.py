@@ -262,28 +262,28 @@ class Carrier:
                     velocity_m_s=self.vel[:2].round(4).tolist(), yaw_rate_rad_s=round(float(self.gyro[2]), 4))
 
     def align(self, point, axis, dt):
-        # Turn toward the remaining displacement, then reacquire the requested yaw.
+        # 횡오차만 남았을 때 제자리에서 목표를 따라 회전하면 궤도가 계속 밀린다.
+        # 예약된 진입 통로 안에서 후진해 직선 거리를 확보한 뒤 다시 조향한다.
         x, y = point - self.base.xpos[:2]
-        distance = math.hypot(x, y)
-        if distance > .035 and not self.correcting:
+        c, s = math.cos(axis), math.sin(axis)
+        along, lateral = c * x + s * y, c * y - s * x
+        if abs(lateral) > .020 and abs(along) < .04 and not self.correcting:
             self.correcting = True
             self.integral = 0.0
-        if distance < .021:
+        if self.correcting and along >= .55:
             self.correcting = False
+            self.integral = 0.0
         yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
-        aim = math.atan2(y, x) if self.correcting else axis
-        error = math.remainder(aim - yaw, 2 * math.pi)
-        if self.correcting and abs(error) > math.pi / 2:
-            error = math.remainder(error + math.pi, 2 * math.pi)
-        # Bounded integral and derivative on measured rate to avoid a setpoint kick.
-        self.integral = float(np.clip(self.integral + error * dt, -.6, .6)) if abs(error) < .5 else 0.
-        turn = float(np.clip(2.4 * error + self.integral - .24 * self.gyro[2], -.7, .7))
-        if abs(error) < .022:
+        steer = 0.0
+        if not self.correcting and along > .06:
+            steer = float(np.clip(math.atan2(lateral, max(.20, along * .65)), -.34, .34))
+        error = math.remainder(axis + steer - yaw, 2 * math.pi)
+        self.integral = float(np.clip(self.integral + error * dt, -.15, .15))
+        turn = float(np.clip(3 * error + self.integral - .10 * self.gyro[2], -.6, .6))
+        if abs(error) < .014:
             self.integral = turn = 0.
-        elif abs(turn) < .18:
-            turn = math.copysign(.18, error)
-        drive = float(np.clip((x * math.cos(yaw) + y * math.sin(yaw)) * 1.5, -.21, .21))
-        if distance < .027 and abs(error) < .03:
+        drive = -.22 if self.correcting else float(np.clip(2 * along, -.25, .25))
+        if abs(error) > .35 or (not self.correcting and abs(along) < .007):
             drive = 0.
         return drive, turn
 
@@ -458,7 +458,7 @@ class Carrier:
                     elapsed = self.d.time - self.phase_started_at
                     if elapsed > 45:
                         return "cart_alignment_stalled"
-                    if self.heavy and phase == "face_cart" and elapsed > 2.6:
+                    if self.heavy and phase == "face_cart" and 2.6 < elapsed <= 9:
                         # Settle yaw before attempting lateral recovery. Avoid wheel
                         # chatter around the original controller's minimum turn command.
                         yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
@@ -469,7 +469,7 @@ class Carrier:
                             turn = self.integral = 0.
                     elif elapsed > (9 if self.heavy else 25):
                         drive, turn = self.align(point, axis, dt)
-                        ready = (not self.correcting and math.dist(point, self.base.xpos[:2]) < tol
+                        ready = (not self.correcting and math.dist(point, self.base.xpos[:2]) < .020
                                  and abs(math.remainder(axis - math.atan2(self.base.xmat[3], self.base.xmat[0]), 2 * math.pi)) < .035
                                  and np.linalg.norm(self.vel[:2]) < .022 and abs(self.gyro[2]) < .05)
                 if phase == "dock_pallet":
@@ -625,6 +625,7 @@ def run(
     on_read=None,
     max_load_kg=None,
     show_reach=None,
+    reach_history=None,
     pick_robot=None,
 ):
     if controller not in ("baseline", "pid"):
@@ -970,6 +971,9 @@ def run(
                     with viewer.lock():
                         viewer.user_scn.ngeom = 0
                         legend = draw_reach(viewer.user_scn, m, d, show_reach)
+                        if reach_history:
+                            from fleet_reach import draw_history
+                            draw_history(viewer.user_scn, reach_history)
                 viewer.set_texts(
                     (
                         mujoco.mjtFont.mjFONT_SHADOW,

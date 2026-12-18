@@ -20,7 +20,7 @@ class _Placed(Exception):
 
 
 def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False,
-            controller="pid", sku="PARTS", friction=1., com_mm=0., recorder=None):
+            controller="pid", sku="PARTS", friction=1., com_mm=0., recorder=None, previous=None):
     if robot not in ("R1", "R2") or sector not in SECTORS:
         raise ValueError("로봇 번호와 선반 주소를 확인하세요.")
     if not math.isfinite(mass_kg) or mass_kg <= 0:
@@ -51,6 +51,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         "sector": sector,
         "mass_kg": mass_kg,
         "controller": controller, "sku": sku, "friction": friction, "com_mm": com_mm,
+        "handling": catalog[sku].handling, "slot": 1, "timeout": timeout,
         "start_pct": battery,
         "outside_registration_range": not 0.08 <= mass_kg <= 0.30,
         "lifted_at_s": None,
@@ -73,6 +74,8 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
             result["approach_error_mm"] = ((carrier.cart_approach - carrier.base.xpos[:2]) * 1000).round(2).tolist()
             result["mast_m"] = round(float(carrier.height[0]), 4)
         if carrier.phase == "withdraw" and carrier.receipt:
+            if "jaw_contact_n" in carrier.receipt:
+                result["jaw_contact_n"] = carrier.receipt["jaw_contact_n"]
             offset = np.linalg.norm(state.geom_xpos[carrier.g, :2] - carrier.target)
             result.update(result="placed", phase=carrier.phase, offset_mm=round(float(offset) * 1000, 2),
                           battery=carrier.battery.report())
@@ -89,7 +92,8 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         try:
             final, _ = run(model, data, stock, timeout, stock=stock, order=order, catalog=catalog,
                            battery_percent=levels, pick_robot=robot, on_log=record,
-                           on_frame=observe, viewer=window, show_reach=robot, controller=controller, on_read=recorder)
+                           on_frame=observe, viewer=window, show_reach=robot, controller=controller, on_read=recorder,
+                           reach_history=previous)
         except _Placed:
             pass
         else:
