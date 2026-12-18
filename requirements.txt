@@ -1,2 +1,3 @@
 mujoco==3.17.0
 opencv-python-headless==4.11.0.86
+jsonschema==4.25.1

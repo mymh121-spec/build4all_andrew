@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<robot name="column">
+  <link name="column">
+    <inertial>
+      <origin xyz="0 0 0.18"/>
+      <mass value="8"/>
+      <inertia ixx="0.108" ixy="0" ixz="0" iyy="0.108" iyz="0" izz="0.0432"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0.18"/>
+      <geometry><box size="0.18 0.18 0.36"/></geometry>
+      <material name="teal"><color rgba="0.1 0.55 0.48 1"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.18"/>
+      <geometry><box size="0.18 0.18 0.36"/></geometry>
+    </collision>
+  </link>
+</robot>

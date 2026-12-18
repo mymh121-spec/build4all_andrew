@@ -1,0 +1,17 @@
+{
+  "$schema": "../../schemas/robots-v1.schema.json",
+  "schema_version": 1,
+  "robots": {
+    "R1": {
+      "upper_body": {
+        "format": "urdf",
+        "file": "modules/column.urdf",
+        "mount_xyz_m": [0, 0, 0],
+        "mount_quat_wxyz": [1, 0, 0, 0]
+      }
+    },
+    "R2": {
+      "upper_body": {"format": "mjcf", "file": "modules/housing.xml"}
+    }
+  }
+}

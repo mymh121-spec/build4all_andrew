@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로봇 설정 만들기</title>
+<style>
+*{box-sizing:border-box}body{background:#f1f4ef;color:#193b36;margin:0;font:15px/1.55 system-ui,sans-serif}
+header{background:#123c39;color:white}header>div,main{max-width:1080px;padding:24px;margin:auto}
+h1{font-size:clamp(24px,4vw,35px);letter-spacing:-.05em;margin:.45em 0 0}h2{margin:0;font-size:20px}
+header a{color:#c1f5dd}a{color:#136655}p{margin:8px 0 16px}header p{margin-bottom:0;color:#cce1da}
+#cards,.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article,section{background:#fff;border:1px solid #d4e4dc;border-radius:12px;padding:20px;margin-bottom:16px}
+label,summary{display:block;font-weight:600}details,fieldset{margin-top:16px}fieldset{padding:0;border:0;min-width:0}
+input,select,button{font:inherit;color:inherit;border:1px solid #abc4b8;border-radius:6px;padding:8px 10px}
+input:not([type=checkbox]),select{width:100%;margin-top:4px}input:invalid{border-color:#c44920}
+input[type=checkbox]{accent-color:#0a6f5d;width:17px;height:17px;vertical-align:middle}
+button{background:#08705b;color:white;border:0;padding:11px 18px;font-weight:bold;cursor:pointer}button:disabled{background:#7c8f89}
+output{display:block;background:#e3f4e9;border-radius:8px;padding:12px;margin:16px 0;color:#075748;font-weight:650}
+#error{color:#a03514}small{display:block;color:#4b6863;margin-top:6px}summary{cursor:pointer;margin-bottom:10px}
+pre{overflow:auto;font-size:13px;background:#15332e;color:#eafbf2;border-radius:8px;padding:16px}
+[hidden]{display:none!important}@media(max-width:760px){#cards{grid-template-columns:1fr}main{padding:14px}article{padding:15px}}
+</style></head><body>
+<header><div><a href="index.html">창고 실습</a><h1>로봇 설정 만들기</h1>
+<p>로봇마다 배터리와 상체를 선택하세요. 아래 수치는 연습용이며 실제 장비의 측정값으로 바꿀 수 있습니다.</p></div></header>
+<main><form>
+<div id="cards"></div>
+<section><h2>설정 파일 저장</h2>
+<p>기본 G1 상체를 쓰면 JSON만 저장하면 됩니다. 외부 상체는 설정 파일과 함께 별도로 준비하세요. 파일을 서버로 보내지 않습니다.</p>
+<p id="error" role="alert"></p><button id="save" type="submit">robots.json 저장</button>
+<details><summary>저장할 내용 보기</summary><pre id="json"></pre></details>
+<p>저장한 폴더에서 아래 경로가 맞는지 확인한 뒤 프로젝트 루트에서 조립을 검사하세요.</p>
+<pre>python twin/robot_config.py --check robots.json --assemble</pre>
+<small>기본 G1을 쓸 때는 모델 설치가 필요합니다. 이 화면은 경로와 숫자를 검사하며 모델 파일의 내용은 조립 검사에서 확인합니다.</small>
+</section></form></main>
+<script>
+const byId=id=>document.getElementById(id);
+const fields=[
+ ["nominal_voltage_v","공칭 전압(V)",24,48],["capacity_ah","공칭 용량(Ah)",20,15],
+ ["health_pct","건강도(%)",90,100],["initial_soc_pct","처음 쓸 때 잔량(%)",80,70],
+ ["low_pct","충전 시작(%)",25,20],["resume_pct","작업 복귀(%)",85,90],
+ ["charge_power_w","순충전 전력(W)",240,480]
+];
+const power=[
+ ["idle_w","대기 전력(W)",25,30],["drive_w_per_mps","주행 W/(m/s)",210,230],
+ ["tow_w_per_mps","견인 W/(m/s)",320,350],["turn_w_per_rad_s","회전 W/(rad/s)",38,40],
+ ["lift_w_per_mps","승강 W/(m/s)",410,450]
+];
+const robots=["R1","R2"];
+function inputs(id,list,index){
+ return list.map(([key,label,a,b])=>{
+  const max=key.endsWith("_pct")?'max="100"':"";
+  return `<label>${label}<input type="number" step="any" required min="0" ${max} id="${id+key}" value="${index?b:a}"></label>`
+ }).join("")
+}
+robots.forEach((id,i)=>{
+ const card=document.createElement("article");
+ card.innerHTML=`<h2>${id}</h2>
+ <label>상체 형상<select id="${id}format"><option value="">기본 G1</option><option value="urdf">URDF 고정 모듈</option><option value="mjcf">MJCF 고정 모듈</option></select></label>
+ <label id="${id}path" hidden>JSON 기준 상대경로<input id="${id}file" placeholder="modules/column.urdf"></label>
+ <small>차체·카메라·피킹 도구는 유지됩니다. 관절이 움직이는 로봇은 별도 제어 연결이 필요합니다.</small>
+ <hr style="border:0;border-top:1px solid #d4e4dc;margin:20px 0">
+ <label><input type="checkbox" id="${id}active" checked> 교체형 배터리 사용</label>
+ <fieldset id="${id}settings"><label>팩 번호<input id="${id}pack" required value="${i?"PACK-48-02":"PACK-24-01"}"></label>
+ <small>같은 번호면 원장에 저장된 잔량으로 이어갑니다.</small>
+ <output id="${id}estimate"></output>
+ <div class="grid">${inputs(id,fields,i)}</div>
+ <details><summary>소비 전력 계수</summary><div class="grid">${inputs(id,power,i)}</div>
+ <small>속도에 각 계수를 곱한 값을 대기 전력에 더합니다. 견인할 때는 주행 계수를 견인 계수로 바꿉니다.</small></details></fieldset>`;
+ byId("cards").append(card)
+});
+function read(id,list){
+ const values={};
+ for(const [key] of list){
+  const el=byId(id+key),v=el.valueAsNumber;
+  if(!el.validity.valid||!Number.isFinite(v)||v<0)throw Error(id+"의 입력값을 확인하세요.");
+  values[key]=v
+ }
+ return values
+}
+function render(){
+ const config={schema_version:1,robots:{}},used=new Set();
+ byId("save").disabled=true;byId("error").textContent="";byId("json").textContent="";
+ for(const id of robots){
+  const active=byId(id+"active").checked;
+  byId(id+"settings").disabled=!active;byId(id+"settings").hidden=!active;
+  byId(id+"path").hidden=!byId(id+"format").value;byId(id+"estimate").textContent="입력값 확인 중"
+ }
+ try{
+  for(const id of robots){
+   const robot={},format=byId(id+"format").value;
+   if(format){
+    const file=byId(id+"file").value.trim();
+    if(!file||/[:\\]/.test(file)||file.startsWith("/")||file.split("/").includes(".."))throw Error(id+"의 모델 경로를 /로 구분해 입력하세요.");
+    robot.upper_body={format,file}
+   }
+   if(byId(id+"active").checked){
+    const pack_id=byId(id+"pack").value.trim();
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(pack_id)||used.has(pack_id))throw Error(id+"의 팩 번호가 중복되거나 잘못되었습니다.");
+    used.add(pack_id);
+    const b=robot.battery={pack_id,...read(id,fields)};
+    robot.power=read(id,power);
+    if(!(b.low_pct>0&&b.low_pct<b.resume_pct))throw Error(id+"의 충전 시작 기준은 0보다 크고 복귀 기준보다 작아야 합니다.");
+    const wh=b.nominal_voltage_v*b.capacity_ah*b.health_pct/100;
+    const minutes=wh*(b.resume_pct-b.low_pct)*.6/b.charge_power_w;
+    if(!(wh>0&&b.charge_power_w>0&&Number.isFinite(minutes)))throw Error(id+"의 전압, 용량, 건강도와 순충전 전력은 0보다 커야 합니다.");
+    byId(id+"estimate").textContent="유효 "+wh.toFixed(1)+" Wh · 최초 잔량 "+(wh*b.initial_soc_pct/100).toFixed(1)+" Wh · 충전 시작부터 복귀까지 약 "+minutes.toFixed(1)+"분"
+   }
+   if(Object.keys(robot).length)config.robots[id]=robot
+  }
+  if(!Object.keys(config.robots).length)throw Error("모두 기본 설정이면 별도 JSON 파일이 필요 없습니다.");
+  byId("json").textContent=JSON.stringify(config,null,2);byId("save").disabled=false
+ }catch(e){byId("error").textContent=e.message}
+}
+const form=document.querySelector("form");
+form.oninput=render;form.onchange=render;form.onsubmit=e=>{
+ e.preventDefault();render();if(byId("save").disabled)return;
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([byId("json").textContent],{type:"application/json"}));
+ link.download="robots.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+};
+render();
+</script></body></html>

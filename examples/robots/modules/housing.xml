@@ -1,0 +1,7 @@
+<mujoco model="housing">
+  <worldbody>
+    <body name="housing">
+      <geom name="shell" type="cylinder" size=".095 .185" pos="0 0 .185" mass="10" rgba=".9 .52 .14 1"/>
+    </body>
+  </worldbody>
+</mujoco>

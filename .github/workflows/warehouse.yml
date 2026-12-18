@@ -1,7 +1,7 @@
 name: 창고 시뮬레이션
 on:
   push:
-    paths: ['twin/**', 'tests/**', 'requirements*.txt', '.github/workflows/**', 'docs/*.html']
+    paths: ['twin/**', 'tests/**', 'requirements*.txt', '.github/workflows/**', 'docs/*.html', 'schemas/**', 'examples/robots/**']
   workflow_dispatch:
 
 permissions:

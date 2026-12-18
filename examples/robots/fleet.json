@@ -1,0 +1,44 @@
+{
+  "$schema": "../../schemas/robots-v1.schema.json",
+  "schema_version": 1,
+  "robots": {
+    "R1": {
+      "battery": {
+        "pack_id": "PACK-24-01",
+        "nominal_voltage_v": 24,
+        "capacity_ah": 20,
+        "health_pct": 90,
+        "initial_soc_pct": 80,
+        "low_pct": 25,
+        "resume_pct": 85,
+        "charge_power_w": 240
+      },
+      "power": {
+        "idle_w": 25,
+        "drive_w_per_mps": 210,
+        "tow_w_per_mps": 320,
+        "turn_w_per_rad_s": 38,
+        "lift_w_per_mps": 410
+      }
+    },
+    "R2": {
+      "battery": {
+        "pack_id": "PACK-48-02",
+        "nominal_voltage_v": 48,
+        "capacity_ah": 15,
+        "health_pct": 100,
+        "initial_soc_pct": 70,
+        "low_pct": 20,
+        "resume_pct": 90,
+        "charge_power_w": 480
+      },
+      "power": {
+        "idle_w": 30,
+        "drive_w_per_mps": 230,
+        "tow_w_per_mps": 350,
+        "turn_w_per_rad_s": 40,
+        "lift_w_per_mps": 450
+      }
+    }
+  }
+}

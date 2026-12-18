@@ -2,7 +2,7 @@
 
 **물류센터 모바일 휴머노이드 디지털 트윈** · BUILD 4 ALL
 
-[한국어 출고 실습](docs/dispatch-lab.html) · [9단계 개선 계획](docs/SW_PLAN.md) · [실행 방법과 검증 결과](docs/SW_LAB.md)
+[한국어 출고 실습](docs/dispatch-lab.html) · [로봇 설정 만들기](docs/robot-config.html) · [배터리·외부 형상 입력 규격](docs/ROBOT_CONFIG.md) · [9단계 개선 계획](docs/SW_PLAN.md) · [실행 방법과 검증 결과](docs/SW_LAB.md)
 
 실습에서는 두 로봇의 카메라 판독을 시간순으로 확인하고, 가려진 라벨을 복구한 뒤 같은 주문을 마칠 수 있다. 5·10·20대의 통로 예약, 충전, 정체와 배차는 별도의 격자 모델에서 실험한다. 관제 실습은 Python 3.12 환경에서 아래 명령으로 시작한 뒤 [로컬 화면](http://127.0.0.1:8765/)을 연다.
 

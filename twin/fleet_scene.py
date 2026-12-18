@@ -99,7 +99,7 @@ class Reader:
         return self.codes.get(nearby[0]) if len(nearby) == 1 else None
 
 
-def robot(home, jaws=False):
+def robot(home, jaws=False, upper=None):
     wheels, act = _wheels()
     base_xml = (
         WORLD_XML.replace("WHEELS", wheels)
@@ -209,7 +209,12 @@ def robot(home, jaws=False):
     ET.SubElement(root.find("sensor"), "jointpos", name="mast_height", joint="mast")
     s = mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode"))
     s.body("base").pos[:2] = home
-    s.attach(load_upper_body(), site=s.site("mount"), prefix="g1_")
+    if upper is None:
+        s.attach(load_upper_body(), site=s.site("mount"), prefix="g1_")
+    else:
+        mount = s.body("carriage").add_site(name="module_mount", pos=s.site("mount").pos + upper.xyz,
+                                            quat=upper.quat, size=[.002, 0, 0])
+        s.attach(upper.spec(), site=mount, prefix="module_")
     return s
 
 
@@ -231,7 +236,7 @@ def packed_poses(units, catalog=CATALOG):
 
 def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, cart_station=None,
                 cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0,
-                variable_inertia=False):
+                variable_inertia=False, profiles=None):
     if cart_destination not in CART_OFFSETS:
         raise ValueError("롤테이너 목적지는 A 또는 B여야 합니다.")
     levels = [h for h in LEVEL_HEIGHTS if h + TAG_ABOVE_DECK + 0.131 <= rack_height]
@@ -355,7 +360,9 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
     # The camera reads a carton from 4.5 cm away in a warehouse-scale scene.
     s.visual.map.znear = 0.0005
     for i, home in enumerate(HOMES):
-        child = robot(home, jaws=any(u["sku"] == "BARE_ROLL" for u in stock))
+        profile = (profiles or {}).get(f"R{i + 1}")
+        child = robot(home, jaws=any(u["sku"] == "BARE_ROLL" for u in stock),
+                      upper=profile.upper if profile else None)
         if i:
             child.geom("chassis").rgba = [0.80, 0.50, 0.12, 1]
         s.attach(child, frame=s.worldbody.add_frame(), prefix=f"R{i + 1}_")

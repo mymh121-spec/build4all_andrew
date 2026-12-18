@@ -189,8 +189,38 @@ def register_product(db, spec):
     db.execute("INSERT INTO sku_catalog VALUES(?,?,?)", (sku, item.marker, json.dumps(spec)))
 
 
-def battery_levels(db):
-    return tuple(r[0] for r in db.execute("SELECT percent FROM robot_batteries ORDER BY robot"))
+def battery_levels(db, profiles=None):
+    levels = dict(db.execute("SELECT robot,percent FROM robot_batteries"))
+    if profiles:
+        # 구버전 원장은 외부 팩을 처음 기록할 때까지 별도 테이블을 만들지 않는다.
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='battery_packs'").fetchone()
+        for robot, profile in profiles.items():
+            pack = profile.battery
+            if not pack:
+                continue
+            saved = db.execute("SELECT voltage,ah,percent FROM battery_packs WHERE pack_id=?",
+                               (pack.pack_id,)).fetchone() if exists else None
+            if saved and (saved[0], saved[1]) != (pack.nominal_voltage_v, pack.capacity_ah):
+                raise ValueError(f"{pack.pack_id}의 공칭 전압 또는 용량이 다릅니다. 새 팩 번호를 지정하세요.")
+            levels[robot] = saved[2] if saved else pack.initial_soc_pct
+    return levels["R1"], levels["R2"]
+
+
+def save_batteries(db, reports):
+    for robot in ("R1", "R2"):
+        row = reports[robot]
+        if "pack_id" not in row:
+            db.execute("UPDATE robot_batteries SET percent=? WHERE robot=?", (row["percent"], robot))
+            continue
+        db.execute("""CREATE TABLE IF NOT EXISTS battery_packs(
+                   pack_id TEXT PRIMARY KEY, voltage REAL NOT NULL, ah REAL NOT NULL,
+                   percent REAL NOT NULL CHECK(percent BETWEEN 0 AND 100))""")
+        stored = db.execute("""INSERT INTO battery_packs VALUES(?,?,?,?)
+                   ON CONFLICT(pack_id) DO UPDATE SET percent=excluded.percent
+                   WHERE voltage=excluded.voltage AND ah=excluded.ah""",
+                            (row["pack_id"], row["nominal_voltage_v"], row["capacity_ah"], row["percent"]))
+        if not stored.rowcount:
+            raise ValueError("저장된 배터리 팩 사양이 변경되었습니다.")
 
 
 def setup(db, demo=False):
@@ -542,8 +572,7 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
             (day, json.dumps(order), json.dumps(report), destination, cart_no),
         )
         if "batteries" in report:
-            db.executemany("UPDATE robot_batteries SET percent=? WHERE robot=?",
-                           [(report["batteries"][r]["percent"], r) for r in ("R1", "R2")])
+            save_batteries(db, report["batteries"])
         return report
 
 
@@ -796,6 +825,7 @@ def main():
     resolve.add_argument("slot", type=int, choices=range(1, CAPACITY + 1))
     subs.add_parser("report").add_argument("--output", required=True, type=Path)
     subs.add_parser("cart", help="날짜별 롤테이너 반입·반출 및 정차 위치 조회").add_argument("--day")
+    subs.add_parser("batteries", help="배터리 팩별 저장 잔량과 기본 로봇 잔량 조회")
     subs.add_parser("deferred", help="후순위 주문별 주문·적재·미피킹 수량 조회")
     subs.add_parser("refusals", help="카트 적재가 거부된 개체, 목적지, QR 판독 및 사유 조회")
     sub = subs.add_parser("history")
@@ -805,6 +835,16 @@ def main():
         with closing(connect(args.db, create=args.cmd == "init")) as db, db:
             if args.cmd == "init":
                 setup(db, args.demo)
+            elif args.cmd == "batteries":
+                db.execute("BEGIN")
+                packs = []
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='battery_packs'").fetchone():
+                    packs = [dict(row) for row in db.execute(
+                        """SELECT pack_id, voltage AS nominal_voltage_v, ah AS capacity_ah, percent AS soc_pct
+                           FROM battery_packs ORDER BY pack_id""")]
+                print(json.dumps({"packs": packs, "legacy_pct": dict(zip(("R1", "R2"), battery_levels(db)))},
+                                 ensure_ascii=False))
+                return
             elif args.cmd == "register":
                 db.execute("BEGIN IMMEDIATE")
                 spec = json.loads(args.spec.read_text(encoding="utf-8-sig"))

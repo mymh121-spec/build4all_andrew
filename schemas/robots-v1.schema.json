@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "창고 로봇 구성 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "robots"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": 1},
+    "robots": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "R1": {"$ref": "#/$defs/robot"},
+        "R2": {"$ref": "#/$defs/robot"}
+      }
+    }
+  },
+  "$defs": {
+    "robot": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "upper_body": {"$ref": "#/$defs/upper_body"},
+        "battery": {"$ref": "#/$defs/battery"},
+        "power": {"$ref": "#/$defs/power"}
+      },
+      "dependentRequired": {"battery": ["power"], "power": ["battery"]}
+    },
+    "upper_body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "file"],
+      "properties": {
+        "format": {"enum": ["urdf", "mjcf"]},
+        "file": {"type": "string", "minLength": 1, "maxLength": 500},
+        "mount_xyz_m": {
+          "description": "기존 승강대의 장착점 기준 변위, 미터",
+          "type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}
+        },
+        "mount_quat_wxyz": {
+          "description": "장착점 기준 단위 쿼터니언, w x y z 순서",
+          "type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}
+        }
+      }
+    },
+    "pct": {"type": "number", "minimum": 0, "maximum": 100},
+    "positive": {"type": "number", "exclusiveMinimum": 0},
+    "nonnegative": {"type": "number", "minimum": 0},
+    "battery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pack_id", "nominal_voltage_v", "capacity_ah", "health_pct", "initial_soc_pct", "low_pct", "resume_pct", "charge_power_w"],
+      "properties": {
+        "pack_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+        "nominal_voltage_v": {"$ref": "#/$defs/positive"},
+        "capacity_ah": {"$ref": "#/$defs/positive"},
+        "health_pct": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+        "initial_soc_pct": {"$ref": "#/$defs/pct"},
+        "low_pct": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
+        "resume_pct": {"$ref": "#/$defs/pct"},
+        "charge_power_w": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idle_w", "drive_w_per_mps", "tow_w_per_mps", "turn_w_per_rad_s", "lift_w_per_mps"],
+      "properties": {
+        "idle_w": {"$ref": "#/$defs/nonnegative"},
+        "drive_w_per_mps": {"$ref": "#/$defs/nonnegative"},
+        "tow_w_per_mps": {"$ref": "#/$defs/nonnegative"},
+        "turn_w_per_rad_s": {"$ref": "#/$defs/nonnegative"},
+        "lift_w_per_mps": {"$ref": "#/$defs/nonnegative"}
+      }
+    }
+  }
+}

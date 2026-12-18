@@ -12,7 +12,7 @@ HELPERS = """
 const byId=id=>document.getElementById(id);
 const check=(condition,message)=>{if(!condition) throw new Error(message)};
 const change=(id,value,event='change')=>{
-    byId(id).value=value; byId(id).dispatchEvent(new Event(event));
+    byId(id).value=value; byId(id).dispatchEvent(new Event(event,{bubbles:true}));
 };
 """
 LESSON = """
@@ -130,6 +130,22 @@ class BrowserDispatchTest(unittest.TestCase):
 
     def test_explicit_order_examples(self):
         self.check_page("shipping-orders.html", ORDERS)
+
+    def test_robot_file_export(self):
+        self.check_page("robot-config.html", """
+const initial=JSON.parse(byId("json").textContent);
+check(initial.robots.R1.battery.capacity_ah===20 && initial.robots.R2.battery.nominal_voltage_v===48,"사양");
+check(byId("R1estimate").textContent.includes("432.0 Wh"),"유효 에너지");
+change("R1pack","PACK-48-02");check(byId("save").disabled,"중복 팩 번호");
+change("R1pack","SPARE");change("R1low_pct","95");check(byId("save").disabled,"역전된 충전 기준");
+change("R1low_pct","20");change("R2format","mjcf");change("R2file","../bad.xml");
+check(byId("save").disabled,"상위 폴더 경로");
+change("R2file","modules/housing.xml");check(!byId("save").disabled,"저장 활성화");
+let download;
+HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(r=>r.json())};
+byId("save").click();const result=await download;
+check(result.robots.R2.upper_body.file==="modules/housing.xml" && result.robots.R1.battery.pack_id==="SPARE","파일 내용");
+""")
 
     def test_cart_and_pallet_limits_in_kg(self):
         self.check_page("shipping-orders.html", KG_ORDERS)

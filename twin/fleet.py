@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import mujoco
 import numpy as np
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X
-from fleet_battery import LOW_PERCENT, RESUME_PERCENT, Battery
+from fleet_battery import Battery
 from fleet_reach import draw_reach
 from cargo_model import projected_offsets
 from fleet_cargo import (PRODUCTS as CATALOG, cage_plan, next_pick, packing_version, item_codes,
@@ -364,7 +364,7 @@ class Carrier:
         elif phase == "charging":
             if math.dist(self.base.xpos[:2], self.charger) > 0.05:
                 self.power_phase("to_charger")
-            elif self.battery.percent >= RESUME_PERCENT and self.docked():
+            elif self.battery.percent >= self.battery.resume_pct and self.docked():
                 self.battery.cycles += 1
                 self.power_phase("from_charger")
         elif phase == "request_lane":
@@ -616,7 +616,8 @@ def run(
     reader=None,
     stock=(),
     order=None,
-    battery_percent=(100.0, 100.0),
+    battery_percent=None,
+    profiles=None,
     destination="A",
     catalog=CATALOG,
     cart_no=0,
@@ -638,12 +639,16 @@ def run(
         raise ValueError("주문 목적지는 A 또는 B여야 합니다.")
     traffic = Traffic()
     cartons = [i for i in range(m.ngeom) if m.geom(i).name.startswith("unit") and m.geom(i).name[4:].isdigit()]
+    packs = {name: p.battery for name, p in (profiles or {}).items() if p.battery}
+    if battery_percent is None:
+        battery_percent = [packs[r].initial_soc_pct if r in packs else 100.0 for r in ("R1", "R2")]
     if len(battery_percent) != 2:
         raise ValueError("R1과 R2의 초기 배터리 잔량을 각각 지정하세요.")
     carriers = [Carrier(m, d, i, traffic, on_log, cartons, battery_percent[i], destination, catalog, cart_no) for i in range(2)]
     dock = carriers[0].dock
     for c in carriers:
         c.controller = controller
+        c.battery.pack = packs.get(c.name)
     roots = m.body_rootid[m.geom_bodyid]
     owners = np.zeros(m.ngeom, dtype=int)
     for i, c in enumerate(carriers, 1):
@@ -830,7 +835,7 @@ def run(
                     c.unit, c.receipt = None, None
                 if c.battery.percent == 0 and not c.docked():
                     return result("battery_depleted", c)
-                if (c.phase == "parked" and c.battery.percent <= LOW_PERCENT
+                if (c.phase == "parked" and c.battery.percent <= c.battery.low_pct
                         and not (c is cart.robot and cart.phase)):
                     c.power_phase("charging" if c.docked() else "to_charger")
             occupied = set(placements) | {c.index for c in carriers if c.unit and not c.rejected_sku}

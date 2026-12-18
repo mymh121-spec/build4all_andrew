@@ -417,6 +417,7 @@ def main():
     parser.add_argument("--pick-orders", type=Path, help="날짜별 출고 품목·수량을 지정한 JSON")
     parser.add_argument("--ship-date", help="출고일 (YYYY-MM-DD). 재고 DB에서 날짜를 생략하면 신규 주문 후 후순위 주문을 실행")
     parser.add_argument("--stock-db", type=Path, help="두 로봇 비전 출고에 쓸 섹터 재고 SQLite 파일")
+    parser.add_argument("--robot-config", type=Path, help="R1·R2의 배터리와 상체 설정 JSON")
     parser.add_argument("--controller", choices=("baseline", "pid"), default="pid")
     parser.add_argument("--vision-report", type=Path, help="카메라 판독 및 변형 영상 재생 HTML")
     parser.add_argument("--dispatch-policy", choices=("queue", "nearest", "joint"), default="queue",
@@ -449,6 +450,8 @@ def main():
         parser.error("--cart-limit requires --stock-db and a number from 1 to 32")
     if args.dock_cart and not args.stock_db:
         parser.error("--dock-cart requires --stock-db")
+    if args.robot_config and not args.stock_db:
+        parser.error("--robot-config는 --stock-db가 필요합니다.")
     if args.battery_start is not None and (
         not args.stock_db or not all(0 <= p <= 100 for p in args.battery_start)
     ):
@@ -474,6 +477,10 @@ def main():
                 from sector_stock import battery_levels, connect, dispatch_record, parked_cart_snapshot, product_catalog, run_orders
 
                 initial_batteries = args.battery_start
+                profiles = {}
+                if args.robot_config:
+                    from robot_config import load_profiles
+                    profiles = load_profiles(args.robot_config)
                 recorder = None
                 if args.vision_report:
                     from vision_lab import Replay
@@ -481,7 +488,7 @@ def main():
 
                 def simulate(day, destination, number, order, stock, tasks):
                     nonlocal initial_batteries
-                    levels = initial_batteries if initial_batteries is not None else battery_levels(db)
+                    levels = initial_batteries if initial_batteries is not None else battery_levels(db, profiles)
                     initial_batteries = None
                     selected = args.dock_cart or destination
                     saved = dispatch_record(db, day, destination, number)
@@ -489,7 +496,7 @@ def main():
                                         swap_units=args.swap_units if tasks else None,
                                         cart_station=saved.get("cart", {}).get("station"),
                                         cart_destination=selected, parked_cart=parked_cart_snapshot(db, day, selected),
-                                        order=order, catalog=catalog, cart_no=number)
+                                        order=order, catalog=catalog, cart_no=number, profiles=profiles)
                     data = mujoco.MjData(model)
                     context = nullcontext()
                     if args.viewer:
@@ -502,7 +509,7 @@ def main():
                         if recorder:
                             recorder.run_id = f"{day} {destination}-{number}"
                         return run_fleet(model, data, tasks, args.timeout or dispatch_timeout(len(tasks)),
-                                         controller=args.controller, on_read=recorder,
+                                         controller=args.controller, on_read=recorder, profiles=profiles,
                                          on_log=emit, viewer=window, stock=stock, order=order,
                                          battery_percent=levels, destination=destination, catalog=catalog, cart_no=number,
                                          dispatch_policy=args.dispatch_policy, max_load_kg=saved.get("max_load_kg"),
@@ -510,6 +517,8 @@ def main():
 
                 try:
                     with closing(connect(args.stock_db)) as db:
+                        if profiles:
+                            battery_levels(db, profiles)
                         catalog = product_catalog(db)
                         orders, max_load_kg = pallet_order.load_order_sheet(
                             args.pick_orders, ship_date=args.ship_date, by_destination=True,
