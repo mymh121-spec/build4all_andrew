@@ -2,6 +2,7 @@
 import argparse
 import math
 from fractions import Fraction
+from decimal import Decimal
 
 import mujoco
 import numpy as np
@@ -27,7 +28,8 @@ def supported_kg(force_n, gravity_z):
 
 def above_load_limit(load_kg, max_load_kg):
     """Allow half of the displayed 0.001 kg step for contact solver noise only."""
-    return max_load_kg is not None and load_kg is not None and load_kg > max_load_kg + .0005
+    return (max_load_kg is not None and load_kg is not None
+            and Decimal(str(load_kg)) > Decimal(str(max_load_kg)) + Decimal("0.0005"))
 
 
 def check_state(data):

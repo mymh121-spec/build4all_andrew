@@ -65,7 +65,10 @@ class CartQRReader:
         # Reprocess this exposure if subpixel motion blurs the edges of a module.
         binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
         for view in (gray, binary, cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)):
-            found, codes, corners, _ = self.detector.detectAndDecodeMulti(view)
+            try:
+                found, codes, corners, _ = self.detector.detectAndDecodeMulti(view)
+            except cv2.error:
+                return None
             if corners is not None and len(corners) != 1:
                 return None
             value = codes[0] if found and len(codes) == 1 else ""
@@ -227,7 +230,8 @@ def packed_poses(units, catalog=CATALOG):
 
 
 def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, cart_station=None,
-                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0):
+                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0,
+                variable_inertia=False):
     if cart_destination not in CART_OFFSETS:
         raise ValueError("롤테이너 목적지는 A 또는 B여야 합니다.")
     levels = [h for h in LEVEL_HEIGHTS if h + TAG_ABOVE_DECK + 0.131 <= rack_height]
@@ -405,6 +409,8 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
                                quat=u.get("cylinder_quat") or [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)])
         if not parked:
             body.add_freejoint()
+            if variable_inertia:
+                body.simple = 0  # 무게중심 변경 시 같은 좌표계로 간주하는 최적화 해제
         if item.handling == "jaws":
             add_roll(body, name, item, radius=half, length=item.length, mass=item.mass)
             if not parked and not u.get("pallet_slot"):

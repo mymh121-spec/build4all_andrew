@@ -417,8 +417,10 @@ def main():
     parser.add_argument("--pick-orders", type=Path, help="날짜별 출고 품목·수량을 지정한 JSON")
     parser.add_argument("--ship-date", help="출고일 (YYYY-MM-DD). 재고 DB에서 날짜를 생략하면 신규 주문 후 후순위 주문을 실행")
     parser.add_argument("--stock-db", type=Path, help="두 로봇 비전 출고에 쓸 섹터 재고 SQLite 파일")
-    parser.add_argument("--dispatch-policy", choices=("queue", "nearest"), default="queue",
-                        help="작업 큐 순서 또는 각 로봇의 통로 경유 거리가 짧은 피킹 우선")
+    parser.add_argument("--controller", choices=("baseline", "pid"), default="pid")
+    parser.add_argument("--vision-report", type=Path, help="카메라 판독 및 변형 영상 재생 HTML")
+    parser.add_argument("--dispatch-policy", choices=("queue", "nearest", "joint"), default="queue",
+                        help="작업 순서, 로봇별 가까운 선반, 두 대의 합산 거리를 고려한 공동 배차")
     parser.add_argument("--cart-limit", type=int, default=32, help="실습용 카트당 수량 상한(1~32), 실제 배치 공간도 적용")
     parser.add_argument("--max-load-kg", type=float, help="카트 또는 팔레트 한 대당 화물 질량 상한(kg)")
     parser.add_argument("--dock-cart", choices=("A", "B"), help="오배송 검증용으로 지정한 실물 카트를 반입")
@@ -437,7 +439,10 @@ def main():
     if args.show_reach and not (args.viewer and args.stock_db and args.pick_orders):
         parser.error("--show-reach requires --viewer, --stock-db and --pick-orders")
     if args.dispatch_policy != "queue" and not args.stock_db:
-        parser.error("--dispatch-policy nearest requires --stock-db")
+        parser.error("--dispatch-policy nearest 또는 joint는 --stock-db가 필요합니다.")
+    if args.vision_report and (not args.stock_db or args.vision_report.suffix.lower() != ".html"
+                               or args.vision_report.resolve() == args.stock_db.resolve()):
+        parser.error("--vision-report는 재고 DB와 다른 .html 파일로 지정하세요.")
     if args.max_load_kg is not None and not args.pick_orders:
         parser.error("--max-load-kg requires --pick-orders")
     if not 1 <= args.cart_limit <= 32 or (args.cart_limit != 32 and not args.stock_db):
@@ -469,6 +474,10 @@ def main():
                 from sector_stock import battery_levels, connect, dispatch_record, parked_cart_snapshot, product_catalog, run_orders
 
                 initial_batteries = args.battery_start
+                recorder = None
+                if args.vision_report:
+                    from vision_lab import Replay
+                    recorder = Replay()
 
                 def simulate(day, destination, number, order, stock, tasks):
                     nonlocal initial_batteries
@@ -490,7 +499,10 @@ def main():
                         if window:
                             with window.lock():
                                 configure_camera(window.cam, model, args.show_reach)
+                        if recorder:
+                            recorder.run_id = f"{day} {destination}-{number}"
                         return run_fleet(model, data, tasks, args.timeout or dispatch_timeout(len(tasks)),
+                                         controller=args.controller, on_read=recorder,
                                          on_log=emit, viewer=window, stock=stock, order=order,
                                          battery_percent=levels, destination=destination, catalog=catalog, cart_no=number,
                                          dispatch_policy=args.dispatch_policy, max_load_kg=saved.get("max_load_kg"),
@@ -508,6 +520,8 @@ def main():
                             cart_limit=args.cart_limit, max_load_kg=max_load_kg)
                 except sqlite3.Error as error:
                     parser.error(str(error))
+                if recorder and recorder.frames:
+                    recorder.write(args.vision_report)
                 return 0 if complete else 1
             orders, max_load_kg = pallet_order.load_order_sheet(
                 args.pick_orders, ship_date=args.ship_date, demo_stock=True, max_load_kg=args.max_load_kg)

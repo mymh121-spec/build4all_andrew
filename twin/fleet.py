@@ -50,6 +50,27 @@ def pickup_distance(home, sector):
     return abs(home[0] - CROSS) + abs(home[1] - lane_y) + abs(CROSS - GATE) + abs(GATE - scan_x)
 
 
+def joint_pick(carriers, plan, placements, occupied, pending):
+    """Minimize combined pickup travel subject to the existing row and support rules."""
+    best = None
+    for first in pending:
+        ordered = [first] + [u for u in pending if u is not first]
+        slot, chosen = next_pick(plan, placements, occupied, ordered, carriers[0].rejected_sku,
+                                 prefer_pending_order=True)
+        if slot is None or chosen is not first:
+            continue
+        cost = pickup_distance(carriers[0].home, chosen["sector"])
+        rest = sorted(ordered[1:], key=lambda u: pickup_distance(carriers[1].home, u["sector"]))
+        peer_slot, peer = next_pick(plan, placements, occupied | {slot}, rest,
+                                    carriers[1].rejected_sku, prefer_pending_order=True)
+        if peer_slot is not None:
+            cost += pickup_distance(carriers[1].home, peer["sector"])
+        rank = (peer_slot is None, cost, chosen["id"])
+        if best is None or rank < best[0]:
+            best = rank, ordered
+    return best[1] if best else pending
+
+
 def dispatch_timeout(count):
     return DEFAULT_TIMEOUT + 190 * max(0, count - 4)
 
@@ -118,6 +139,7 @@ def seated(m, d, g, support, target):
 class Carrier:
     def __init__(self, m, d, index, traffic, log, cartons, percent=100.0, destination="A", catalog=CATALOG, cart_no=0):
         self.cart_id = cart_label(destination, cart_no)
+        self.controller = "pid"
         self.catalog = catalog
         self.m, self.d, self.home, self.traffic, self.log = m, d, HOMES[index], traffic, log
         self.name = f"R{index + 1}"
@@ -184,10 +206,12 @@ class Carrier:
         self.cart_reach = CART_REACH + self.target[1] - (self.dock[1] - 0.05)
         # Facing the cage, the tool sits 0.45 m to the chassis's left.
         self.cart_approach = (self.target[0] + 0.45, CART_APPROACH_Y)
+        self.heavy = self.controller == "pid" and self.catalog[u["sku"]].mass > .30
         self.tag, self.scanned_sku, self.receipt = None, None, None
         self.scanned_cart = None
         self.rejected_sku = None
         self.dock_retries = 0
+        self.trimmed = False
         self.change("request_lane")
 
     def holding(self):
@@ -196,11 +220,14 @@ class Carrier:
     def change(self, phase):
         self.phase, self.held = phase, 0.0
         self.phase_started_at = self.d.time
+        self.correcting = False
+        self.integral = 0.0
         self.log(
             {
                 "t_s": round(self.d.time, 2),
                 "robot": self.name,
                 "phase": phase,
+                **self.pose(),
                 "battery_pct": round(self.battery.percent, 2),
                 "sector": self.sector,
                 "rack": SECTORS[self.sector].rack,
@@ -229,6 +256,36 @@ class Carrier:
     def docked(self):
         return (math.dist(self.base.xpos[:2], self.charger) <= 0.05
                 and math.hypot(*self.vel[:2]) < 0.022 and abs(self.gyro[2]) < 0.05)
+
+    def pose(self):
+        return dict(yaw_rad=round(math.atan2(self.base.xmat[3], self.base.xmat[0]), 4),
+                    velocity_m_s=self.vel[:2].round(4).tolist(), yaw_rate_rad_s=round(float(self.gyro[2]), 4))
+
+    def align(self, point, axis, dt):
+        # Turn toward the remaining displacement, then reacquire the requested yaw.
+        x, y = point - self.base.xpos[:2]
+        distance = math.hypot(x, y)
+        if distance > .035 and not self.correcting:
+            self.correcting = True
+            self.integral = 0.0
+        if distance < .021:
+            self.correcting = False
+        yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
+        aim = math.atan2(y, x) if self.correcting else axis
+        error = math.remainder(aim - yaw, 2 * math.pi)
+        if self.correcting and abs(error) > math.pi / 2:
+            error = math.remainder(error + math.pi, 2 * math.pi)
+        # Bounded integral and derivative on measured rate to avoid a setpoint kick.
+        self.integral = float(np.clip(self.integral + error * dt, -.6, .6)) if abs(error) < .5 else 0.
+        turn = float(np.clip(2.4 * error + self.integral - .24 * self.gyro[2], -.7, .7))
+        if abs(error) < .022:
+            self.integral = turn = 0.
+        elif abs(turn) < .18:
+            turn = math.copysign(.18, error)
+        drive = float(np.clip((x * math.cos(yaw) + y * math.sin(yaw)) * 1.5, -.21, .21))
+        if distance < .027 and abs(error) < .03:
+            drive = 0.
+        return drive, turn
 
     def navigate(self, point, axis, at=None, tolerance=0.026):
         pos = self.base.xpos[:2] if at is None else at
@@ -290,6 +347,13 @@ class Carrier:
         if self.unit and phase in ("extend_pick", "align_pick", "engage", "raise_item"):
             reach_target = self.reach[0] + self.sign * (self.pick_xy[0] - self.face.xpos[0])
         if phase in ("extend_for_cart", "dock_pallet", "lower", "release"):
+            if (self.controller == "pid" and phase == "lower" and not self.trimmed
+                    and self.support != self.m.geom("pallet_deck").id
+                    and self.d.time - self.phase_started_at >= .36):
+                # One simulator measurement, before contact. Never move the acceptance target.
+                delta = self.d.geom_xpos[self.support, 1] - self.d.geom_xpos[self.g, 1]
+                self.cart_reach += float(np.clip(delta, -.025, .025))
+                self.trimmed = True
             reach_target = self.cart_reach
         if phase in ("to_charger", "from_charger"):
             target = self.charger if phase == "to_charger" else self.home
@@ -383,10 +447,31 @@ class Carrier:
                 "return_home": (self.home, 0, "parked"),
             }
             point, axis, next_phase = motion[phase]
+            if self.heavy and phase == "approach_cart":
+                # Leave room for the base's measured outward sweep during the loaded turn.
+                point = (point[0] - .04, point[1])
             at = self.d.geom_xpos[self.g, :2] if phase == "dock_pallet" else None
             tol = 0.016 if phase == "dock_pallet" else 0.035
             if self.height[0] > 0.23:
                 drive, turn, ready = self.navigate(point, axis, at, tol)
+                if self.controller == "pid" and phase in ("approach_cart", "face_cart", "realign_pallet"):
+                    elapsed = self.d.time - self.phase_started_at
+                    if elapsed > 45:
+                        return "cart_alignment_stalled"
+                    if self.heavy and phase == "face_cart" and elapsed > 2.6:
+                        # Settle yaw before attempting lateral recovery. Avoid wheel
+                        # chatter around the original controller's minimum turn command.
+                        yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
+                        error = math.remainder(axis - yaw, 2 * math.pi)
+                        self.integral = float(np.clip(self.integral + error * dt, -.15, .15))
+                        turn = float(np.clip(3 * error + self.integral - .10 * self.gyro[2], -.6, .6))
+                        if abs(error) < .014:
+                            turn = self.integral = 0.
+                    elif elapsed > (9 if self.heavy else 25):
+                        drive, turn = self.align(point, axis, dt)
+                        ready = (not self.correcting and math.dist(point, self.base.xpos[:2]) < tol
+                                 and abs(math.remainder(axis - math.atan2(self.base.xmat[3], self.base.xmat[0]), 2 * math.pi)) < .035
+                                 and np.linalg.norm(self.vel[:2]) < .022 and abs(self.gyro[2]) < .05)
                 if phase == "dock_pallet":
                     ready = ready and abs(point[1] - at[1]) < 0.006
                 if at is not None and abs(point[1] - at[1]) < 0.001 and abs(point[0] - at[0]) >= tol:
@@ -536,13 +621,17 @@ def run(
     catalog=CATALOG,
     cart_no=0,
     dispatch_policy="queue",
+    controller="pid",
+    on_read=None,
     max_load_kg=None,
     show_reach=None,
     pick_robot=None,
 ):
+    if controller not in ("baseline", "pid"):
+        raise ValueError("Unknown controller")
     if pick_robot not in (None, "R1", "R2"):
         raise ValueError("피킹 로봇은 R1 또는 R2여야 합니다.")
-    if dispatch_policy not in ("queue", "nearest"):
+    if dispatch_policy not in ("queue", "nearest", "joint"):
         raise ValueError("Unknown dispatch policy")
     if destination not in CART_OFFSETS:
         raise ValueError("주문 목적지는 A 또는 B여야 합니다.")
@@ -552,6 +641,8 @@ def run(
         raise ValueError("R1과 R2의 초기 배터리 잔량을 각각 지정하세요.")
     carriers = [Carrier(m, d, i, traffic, on_log, cartons, battery_percent[i], destination, catalog, cart_no) for i in range(2)]
     dock = carriers[0].dock
+    for c in carriers:
+        c.controller = controller
     roots = m.body_rootid[m.geom_bodyid]
     owners = np.zeros(m.ngeom, dtype=int)
     for i, c in enumerate(carriers, 1):
@@ -634,9 +725,15 @@ def run(
             "both_moving_s": round(concurrent, 2),
             "waiting_s": {c.name: round(c.wait_s, 2) for c in carriers},
             "verified_packages": len(staged) + len(verified),
+            "cart_id": cart_label(destination, cart_no),
             "planned_load_kg": planned_kg,
             "max_load_kg": max_load_kg,
             "dispatch_policy": dispatch_policy,
+            "controller": controller,
+            "poses": {c.name: c.pose() for c in carriers},
+            "offsets_mm": {m.geom(g).name: round(1000 * float(np.linalg.norm(
+                d.geom_xpos[g, :2] - target - (d.geom_xpos[deck, :2] - dock))), 3)
+                for g, _, target in placements.values()},
             "packing_version": version,
             "batteries": {c.name: c.battery.report() for c in carriers},
             "misplacements": misplacements,
@@ -649,6 +746,9 @@ def run(
         }
         if failed_robot:
             report["failed_robot"] = failed_robot.name
+            if reason == "cart_alignment_stalled":
+                report["approach_error_mm"] = ((failed_robot.cart_approach -
+                    failed_robot.base.xpos[:2]) * 1000).round(2).tolist()
             if reason == "jaw_contact_missing":
                 report["jaw_contact_n"] = list(failed_robot.jaw_forces)
                 report["tool_offset_m"] = (failed_robot.face.xpos - failed_robot.top.xpos).tolist()
@@ -714,6 +814,8 @@ def run(
             camera.update_scene(d, camera=robot + suffix)
             frame = camera.render()
             code = detector.read(frame)
+            if on_read:
+                on_read(d.time, robot, suffix, frame, detector, code)
             if callback:
                 callback(robot, frame, code)
             return code
@@ -748,10 +850,13 @@ def run(
                 if pick_robot is not None and c.name != pick_robot:
                     continue
                 candidates = pending
-                if dispatch_policy == "nearest":
+                if (dispatch_policy == "joint" and len(pending) > 1 and not pick_robot
+                        and c is carriers[0] and carriers[1].phase == "parked"):
+                    candidates = joint_pick(carriers, plan, placements, occupied, pending)
+                elif dispatch_policy != "queue":
                     candidates = sorted(pending, key=lambda u: pickup_distance(c.home, u["sector"]))
                 index, unit = next_pick(plan, placements, occupied, candidates, c.rejected_sku,
-                                        prefer_pending_order=dispatch_policy == "nearest")
+                                        prefer_pending_order=dispatch_policy != "queue")
                 if index is None:
                     continue
                 pending.remove(unit)

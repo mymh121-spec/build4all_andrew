@@ -1,5 +1,9 @@
 ﻿third_party/
 __pycache__/
+runtime/
+.venv/
+*.sqlite3-*
+*.npz
 *.png
 !docs/media/item-mismatch.png
 !docs/media/roll-cage.png

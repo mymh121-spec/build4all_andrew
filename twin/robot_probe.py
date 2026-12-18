@@ -19,7 +19,8 @@ class _Placed(Exception):
     """End this measurement before cart towing starts."""
 
 
-def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False):
+def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False,
+            controller="pid", sku="PARTS", friction=1., com_mm=0., recorder=None):
     if robot not in ("R1", "R2") or sector not in SECTORS:
         raise ValueError("로봇 번호와 선반 주소를 확인하세요.")
     if not math.isfinite(mass_kg) or mass_kg <= 0:
@@ -27,12 +28,21 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
     if not 0 <= battery <= 100 or not 0 < timeout < math.inf:
         raise ValueError("배터리는 0~100%, 시간 제한은 0보다 큰 유한한 값이어야 합니다.")
 
-    # Keep the label, geometry and pick sequence fixed while varying the test mass.
-    catalog = {**PRODUCTS, "PARTS": replace(PRODUCTS["PARTS"], mass=mass_kg)}
-    order = {"PARTS": 1}
-    stock = [{"id": 1, "sector": sector, "slot": 1, "sku": "PARTS"}]
-    model = build_fleet(stock, order=order, cart_station="P-01", catalog=catalog)
+    if sku not in PRODUCTS or (sku == "ROLL_TRAY" and mass_kg <= .11):
+        raise ValueError("시험 품목 또는 트레이 질량을 확인하세요.")
+    if not .25 <= friction <= 2. or not -15 <= com_mm <= 15:
+        raise ValueError("마찰 배율은 0.25~2, 무게중심 이동은 ±15 mm 범위입니다.")
+    catalog = {**PRODUCTS, sku: replace(PRODUCTS[sku], mass=mass_kg)}
+    order = {sku: 1}
+    stock = [{"id": 1, "sector": sector, "slot": 1, "sku": sku}]
+    model = build_fleet(stock, order=order, cart_station="P-01", catalog=catalog, variable_inertia=bool(com_mm))
     data = mujoco.MjData(model)
+    cargo = model.geom("unit1")
+    cargo.friction[0] *= friction
+    if com_mm:
+        model.body(int(cargo.bodyid[0])).ipos[0] += com_mm / 1000
+        mujoco.mj_setConst(model, data)
+        mujoco.mj_resetData(model, data)
     index = 0 if robot == "R1" else 1
     levels = [100.0, 100.0]
     levels[index] = battery
@@ -40,6 +50,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         "robot": robot,
         "sector": sector,
         "mass_kg": mass_kg,
+        "controller": controller, "sku": sku, "friction": friction, "com_mm": com_mm,
         "start_pct": battery,
         "outside_registration_range": not 0.08 <= mass_kg <= 0.30,
         "lifted_at_s": None,
@@ -57,6 +68,10 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
 
     def observe(state, carriers):
         carrier = carriers[index]
+        if carrier.unit and carrier.phase in ("approach_cart", "face_cart", "realign_pallet"):
+            result["pose"] = carrier.pose()
+            result["approach_error_mm"] = ((carrier.cart_approach - carrier.base.xpos[:2]) * 1000).round(2).tolist()
+            result["mast_m"] = round(float(carrier.height[0]), 4)
         if carrier.phase == "withdraw" and carrier.receipt:
             offset = np.linalg.norm(state.geom_xpos[carrier.g, :2] - carrier.target)
             result.update(result="placed", phase=carrier.phase, offset_mm=round(float(offset) * 1000, 2),
@@ -74,7 +89,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         try:
             final, _ = run(model, data, stock, timeout, stock=stock, order=order, catalog=catalog,
                            battery_percent=levels, pick_robot=robot, on_log=record,
-                           on_frame=observe, viewer=window, show_reach=robot)
+                           on_frame=observe, viewer=window, show_reach=robot, controller=controller, on_read=recorder)
         except _Placed:
             pass
         else:
@@ -90,6 +105,10 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--robot", choices=("R1", "R2", "both"), default="both")
+    parser.add_argument("--controller", choices=("baseline", "pid"), default="pid")
+    parser.add_argument("--sku", choices=PRODUCTS, default="PARTS")
+    parser.add_argument("--friction", type=float, default=1.)
+    parser.add_argument("--com-mm", type=float, default=0.)
     parser.add_argument("--sector", default="1-R-2-3", help="선반 주소. 첫 번째 칸에서 집습니다.")
     parser.add_argument("--mass-kg", nargs="+", type=float, default=[0.30],
                         help="시험 상자 질량(kg). 등록 범위 0.08~0.30 kg 밖의 값은 모의 부하 시험 전용")
@@ -103,7 +122,8 @@ def main():
         for robot in robots:
             try:
                 row = measure(robot, args.sector, mass, battery=args.battery,
-                              timeout=args.timeout, viewer=args.viewer)
+                              timeout=args.timeout, viewer=args.viewer, controller=args.controller,
+                              sku=args.sku, friction=args.friction, com_mm=args.com_mm)
             except ValueError as error:
                 parser.error(str(error))
             print(json.dumps(row, ensure_ascii=False, allow_nan=False), flush=True)

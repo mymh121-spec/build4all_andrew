@@ -26,7 +26,7 @@ label{font-weight:650}input[type=date]{margin-left:8px;max-width:100%}#days{disp
 <section class="card"><h2>P-01 적재 계획</h2>
 <div class="load-limit"><label for="maxLoad" id="maxLoadLabel">카트당 허용 하중 (kg)</label>
 <input id="maxLoad" type="number" min="0" step="any" placeholder="선택 입력" aria-describedby="loadHelp">
-<small id="loadHelp">카트 자체를 제외한 화물 기준입니다. 비워 두면 수량과 배치 조건만 적용합니다.</small></div>
+<small id="loadHelp">카트 자체를 제외한 계획 질량은 한도를 넘을 수 없습니다. 비워 두면 수량과 배치 조건만 적용합니다. 접촉력으로 측정한 하중에만 0.000500 kg까지 오차를 허용합니다.</small></div>
 <div id="plan" class="stack" aria-label="주문 수량에 따른 적재 예상도"></div>
 <small>원통과 원통 트레이는 바닥에 한 단으로 놓습니다. 혼합 주문에서 상자는 같은 규격끼리 두 단까지 쌓습니다.</small>
 <p id="status" class="status" role="status"></p><button id="save" class="primary">날짜별 주문표 저장</button></section></div>

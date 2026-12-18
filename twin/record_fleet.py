@@ -168,7 +168,9 @@ def record(stock, tasks, day, output, *, swap_units=None, order=None, cart_at_do
             elif final:
                 caption = f"Roll cage at {final['cart']['station']}   /   Doors locked   /   {final['verified_packages']} items"
                 if final.get("pallet_load_kg") is not None:
-                    caption += f"   /   {final['pallet_load_kg']:.3f} kg"
+                    caption += f"   /   {final['pallet_load_kg']:.6f} kg"
+                    if final.get("max_load_kg") is not None:
+                        caption += f" / {final['max_load_kg']:g} kg" + (" OVER" if final.get("load_limit_exceeded") else "")
                 detail = f"Robot contacts: {final['robot_contacts']}     Minimum center distance: {final['min_center_distance_m']:.2f} m"
                 if flagged or final["outstanding"]:
                     detail = f"Flagged slots: {len(flagged)}     Remaining items: {sum(final['outstanding'].values())}     Robot contacts: {final['robot_contacts']}"
