@@ -1,6 +1,20 @@
 ﻿# build4all_andrew
 
-BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디지털 트윈** (MuJoCo).
+**물류센터 모바일 휴머노이드 디지털 트윈** · BUILD 4 ALL
+
+[한국어 출고 실습](docs/dispatch-lab.html) · [9단계 개선 계획](docs/SW_PLAN.md) · [실행 방법과 검증 결과](docs/SW_LAB.md)
+
+실습에서는 두 로봇의 카메라 판독을 시간순으로 확인하고, 가려진 라벨을 복구한 뒤 같은 주문을 마칠 수 있다. 5·10·20대의 통로 예약, 충전, 정체와 배차는 별도의 격자 모델에서 실험한다. 관제 실습은 Python 3.12 환경에서 아래 명령으로 시작한 뒤 [로컬 화면](http://127.0.0.1:8765/)을 연다.
+
+```sh
+python -m pip install -r requirements-lab.txt
+python twin/wms_lab.py
+```
+
+![로봇 10대가 운행하는 관제 화면](docs/media/warehouse-monitor.png)
+
+## 기존 시연과 프로젝트 소개
+
 하드웨어 없이 로봇 제어를 실습하는 프로젝트다. 로드휠 8개가 달린 궤도형 베이스에 Unitree G1 상체와 직접 만든 5지 손을 얹었다. 로봇이 작업대에서 0.250 kg 상자를 들어 선반의 빵 트레이에 내려놓는다. 손끝 접촉부터 보조력을 끈 뒤 트레이가 받는 하중까지 화면에서 확인할 수 있다. [실제 시뮬레이션 영상 · 44초 MP4](docs/media/bread-tray-transfer.mp4)
 
 - 제출 마감은 2026년 12월 13일 오후 1시(한국시간)다. 제출물은 3분 이내 시연 영상과 프로젝트 설명이다. [BUILD 4 ALL 제출 안내](https://build4all.devpost.com/#requirements)

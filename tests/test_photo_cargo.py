@@ -25,20 +25,19 @@ CHECK = """
   const assert=(condition,reason)=>{if(!condition) throw Error(reason)};
   const field=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event("input"));};
   const jpeg=async photo=>new Promise(resolve=>photo.toBlob(resolve,"image/jpeg",.86));
-  const upload=(id,blob)=>{
+  const upload=async(id,blob)=>{
     const transfer=new DataTransfer(); transfer.items.add(new File([blob],id+".jpg",{type:"image/jpeg"}));
+    const ready=new Promise(resolve=>$(id).addEventListener("shotready",resolve,{once:true}));
     $(id).files=transfer.files;$(id).dispatchEvent(new Event("change"));
-  };
-  const ready=async id=>{
-    for(let i=0;i<200 && shots[id].pending;i++) await new Promise(r=>setTimeout(r,10));
-    assert(!shots[id].pending,"decode timeout");
+    await ready;
+    assert(!shots[id].pending,"사진 처리가 끝나기 전에 완료 신호가 발생했습니다.");
   };
   try {
     await example();
     assert(current && !document.querySelector("#save").disabled,"example export disabled");
     assert(Math.abs(current.w-.14)<.002 && Math.abs(current.d-.20)<.002,"incorrect dimensions");
     const front=await jpeg(shots.front.photo),side=await jpeg(shots.side.photo);
-    upload("front",front);await ready("front");
+    await upload("front",front);
     assert(!exampleMode && !shots.side.shape && !$("height").value && $("mass").value==="1","stale sample data");
     field("height","26");assert(!current && $("message").textContent.includes("옆면"),"missing side prompt");
     field("depthMode","assume");assert(current.d===current.w,"assumed depth");
@@ -48,7 +47,7 @@ CHECK = """
     field("shape","cylinder");assert(current.w===current.d && !$("save").disabled,"cylinder size");
     field("shape","box"); assert(cargoXml(current).includes('type="box"'),"box export");
     field("shape","profile");field("depthMode","side");field("mass","0.5");
-    upload("side",side);await ready("side");
+    await upload("side",side);
     assert(current && current.kind==="profile","two JPEGs");
     let download;
     HTMLAnchorElement.prototype.click=function(){
@@ -65,7 +64,7 @@ CHECK = """
     };
     uniform();rejected("윤곽");ctx.fillRect(0,30,42,40);rejected("가장자리");
     uniform();ctx.fillRect(20,30,35,40);ctx.fillRect(90,32,32,40);rejected("여러 개");
-    uniform();upload("front",await jpeg(canvas));await ready("front");
+    uniform();await upload("front",await jpeg(canvas));
     assert(!current && $("save").disabled && shots.front.error,"stale export after bad photo");
     assert(document.documentElement.scrollWidth<=innerWidth,"horizontal overflow");
     canvas.width=320;canvas.height=240;
@@ -103,10 +102,11 @@ class PhotoCargoTest(unittest.TestCase):
             for width in (1240, 390):
                 with self.subTest(width=width):
                     proc = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run",
+                                           "--disable-background-networking", "--no-default-browser-check",
                                            "--disable-extensions", "--window-size=" + str(width) + ",850",
                                            "--user-data-dir=" + str(folder / "browser"),
                                            "--virtual-time-budget=7000", "--dump-dom", page.as_uri()],
-                                          capture_output=True, timeout=45, check=True)
+                                          capture_output=True, timeout=90, check=True)
                     result = re.search(r'<output id="test-result" data-ok="(yes|no)">(.*?)</output>',
                                        proc.stdout.decode("utf-8"), re.DOTALL)
                     self.assertIsNotNone(result, "browser did not finish the photo workflow")

@@ -308,7 +308,12 @@ async function readShot(key,url) {
     ctx.fillStyle="white";ctx.fillRect(0,0,photo.width,photo.height);ctx.drawImage(img,0,0,photo.width,photo.height);
     state.photo=photo;state.shape=analyse(ctx.getImageData(0,0,photo.width,photo.height));
   } catch(error) { state.error=error.message; }
-  finally { if(shots[key]===state) { state.pending=false;drawShot(key);update(); } }
+  finally {
+    if(shots[key]===state) {
+      state.pending=false;drawShot(key);update();
+      $(key).dispatchEvent(new Event("shotready"));
+    }
+  }
 }
 for(const key of ["front","side"]) {
   $(key).addEventListener("change",async e=>{

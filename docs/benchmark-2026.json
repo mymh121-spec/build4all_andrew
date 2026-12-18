@@ -1,0 +1,249 @@
+{
+  "seed": 2026,
+  "runs": [
+    {
+      "result": "completed",
+      "tick": 10753,
+      "robots": 5,
+      "orders": 1000,
+      "completed": 1000,
+      "per_hour": 334.79,
+      "wait_s": 331,
+      "charge_s": 4245,
+      "retries": 1,
+      "bottlenecks": [
+        [
+          "26",
+          31
+        ],
+        [
+          "5",
+          28
+        ],
+        [
+          "103",
+          24
+        ]
+      ],
+      "closures": 90,
+      "expanded": 175138,
+      "detection": {
+        "tp": 2242,
+        "fp": 100,
+        "tn": 105090,
+        "fn": 98
+      },
+      "digest": "9a29a71305541085aaff84fa5eb03bd5e2770b8a23aa02943c6efea9f86a6042"
+    },
+    {
+      "result": "completed",
+      "tick": 5296,
+      "robots": 10,
+      "orders": 1000,
+      "completed": 1000,
+      "per_hour": 679.76,
+      "wait_s": 692,
+      "charge_s": 4056,
+      "retries": 3,
+      "bottlenecks": [
+        [
+          "26",
+          46
+        ],
+        [
+          "5",
+          43
+        ],
+        [
+          "10",
+          29
+        ]
+      ],
+      "closures": 45,
+      "expanded": 175280,
+      "detection": {
+        "tp": 1121,
+        "fp": 50,
+        "tn": 104700,
+        "fn": 49
+      },
+      "digest": "5188574f12aad214c6684524e6aa999689891eae45d9e4a0695687b2e68c0096"
+    },
+    {
+      "result": "completed",
+      "tick": 2802,
+      "robots": 20,
+      "orders": 1000,
+      "completed": 1000,
+      "per_hour": 1284.8,
+      "wait_s": 1484,
+      "charge_s": 4149,
+      "retries": 62,
+      "bottlenecks": [
+        [
+          "54",
+          48
+        ],
+        [
+          "10",
+          42
+        ],
+        [
+          "15",
+          39
+        ]
+      ],
+      "closures": 24,
+      "expanded": 214080,
+      "detection": {
+        "tp": 615,
+        "fp": 28,
+        "tn": 111410,
+        "fn": 27
+      },
+      "digest": "742f4f540be9f2625b8e50b356c1949e2e0e7174547d124c4493c47eeb84bd4d"
+    }
+  ],
+  "comparison": [
+    {
+      "method": "astar",
+      "policy": "queue",
+      "result": "completed",
+      "tick": 563,
+      "robots": 5,
+      "orders": 50,
+      "completed": 50,
+      "per_hour": 319.72,
+      "wait_s": 18,
+      "charge_s": 154,
+      "retries": 0,
+      "bottlenecks": [
+        [
+          "26",
+          4
+        ],
+        [
+          "4",
+          4
+        ],
+        [
+          "5",
+          3
+        ]
+      ],
+      "closures": 5,
+      "expanded": 9009,
+      "detection": {
+        "tp": 124,
+        "fp": 5,
+        "tn": 5495,
+        "fn": 6
+      }
+    },
+    {
+      "method": "astar",
+      "policy": "nearest",
+      "result": "completed",
+      "tick": 563,
+      "robots": 5,
+      "orders": 50,
+      "completed": 50,
+      "per_hour": 319.72,
+      "wait_s": 12,
+      "charge_s": 167,
+      "retries": 0,
+      "bottlenecks": [
+        [
+          "26",
+          4
+        ],
+        [
+          "5",
+          2
+        ],
+        [
+          "116",
+          1
+        ]
+      ],
+      "closures": 5,
+      "expanded": 8996,
+      "detection": {
+        "tp": 124,
+        "fp": 5,
+        "tn": 5495,
+        "fn": 6
+      }
+    },
+    {
+      "method": "astar",
+      "policy": "joint",
+      "result": "completed",
+      "tick": 572,
+      "robots": 5,
+      "orders": 50,
+      "completed": 50,
+      "per_hour": 314.69,
+      "wait_s": 14,
+      "charge_s": 216,
+      "retries": 0,
+      "bottlenecks": [
+        [
+          "103",
+          4
+        ],
+        [
+          "26",
+          2
+        ],
+        [
+          "116",
+          1
+        ]
+      ],
+      "closures": 5,
+      "expanded": 9093,
+      "detection": {
+        "tp": 124,
+        "fp": 5,
+        "tn": 5585,
+        "fn": 6
+      }
+    },
+    {
+      "method": "dijkstra",
+      "policy": "joint",
+      "result": "completed",
+      "tick": 570,
+      "robots": 5,
+      "orders": 50,
+      "completed": 50,
+      "per_hour": 315.79,
+      "wait_s": 40,
+      "charge_s": 176,
+      "retries": 0,
+      "bottlenecks": [
+        [
+          "3",
+          15
+        ],
+        [
+          "5",
+          9
+        ],
+        [
+          "4",
+          8
+        ]
+      ],
+      "closures": 5,
+      "expanded": 168010,
+      "detection": {
+        "tp": 124,
+        "fp": 5,
+        "tn": 5565,
+        "fn": 6
+      }
+    }
+  ]
+}

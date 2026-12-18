@@ -1,6 +1,8 @@
 ﻿third_party/
 __pycache__/
 runtime/
+wms-checkpoint.json
+wms-checkpoint.json.tmp
 .venv/
 *.sqlite3-*
 *.npz
@@ -9,6 +11,7 @@ runtime/
 !docs/media/roll-cage.png
 !docs/media/dense-loading.png
 !docs/media/fleet-reach.png
+!docs/media/warehouse-monitor.png
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal
