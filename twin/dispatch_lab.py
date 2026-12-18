@@ -1,4 +1,4 @@
-"""Generate the bilingual offline lesson from camera reads, cart trips and the SQLite ledger."""
+"""카메라 판독과 카트 이동, SQLite 원장으로 한국어 실습을 생성한다."""
 import argparse
 from contextlib import closing
 import json
@@ -60,11 +60,13 @@ def trial(mode):
             actual = {(row["robot"], row["phase"]) for row in result["reads"]}
             if actual != expected or result["missing"] != {"PARTS": 1} or result["station"] != "holding":
                 raise RuntimeError(f"The held slot interrupted the peer or lost the shortage: {result}")
-        if mode == "swapped":
+        if mode in ("swapped", "blank"):
             issue = db.execute("SELECT sector,slot,scanned_sku FROM slot_issues WHERE resolved_at IS NULL").fetchone()
-            if issue is None or issue["scanned_sku"] != "ROLL_TRAY" or result["station"] != "holding":
+            expected_sku = None if mode == "blank" else "ROLL_TRAY"
+            if issue is None or issue["scanned_sku"] != expected_sku or result["station"] != "holding":
                 raise RuntimeError("Recovery requires a held cart and a confirmed mismatch")
-            # The operator returns the two physical items to their registered slots.
+            # Clearing the hold only updates the ledger. observe() rebuilds the
+            # corrected shelf, including the operator's replacement label.
             # The resumed scene uses the corrected shelf layout and the saved cart and battery states.
             with db:
                 resolve_issue(db, issue["sector"], issue["slot"])
@@ -86,7 +88,7 @@ def comparison():
     outcomes = {}
     with closing(sqlite3.connect(":memory:")) as original:
         seed(original, [(4, "PARTS"), (1, "SUPPLIES")])
-        for policy in ("queue", "nearest"):
+        for policy in ("queue", "nearest", "joint"):
             with closing(sqlite3.connect(":memory:")) as clone:
                 original.backup(clone)
                 clone.row_factory = sqlite3.Row

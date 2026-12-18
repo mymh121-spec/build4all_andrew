@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Warehouse dispatch lab</title>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>선반 주소가 맞으면 집어도 될까?</title>
 <style>
 :root{color-scheme:light;--ink:#193c37;--green:#176352;--line:#cad8cd;--paper:#fffef9}
 *{box-sizing:border-box}body{margin:0;background:#f4f4ed;color:var(--ink);font:1rem/1.6 system-ui,sans-serif}
@@ -12,7 +12,7 @@ button{background:var(--green);color:white;font-weight:650;cursor:pointer}button
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 .held{background:#fff0d4}.loaded{background:#dcefe4}.message{font-weight:650}.summary{font-variant-numeric:tabular-nums}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #986320;outline-offset:2px}
 </style></head><body><main>
-<nav><a href="./" data-i="demo"></a><a href="shipping-orders.html" data-i="form"></a><label><span data-i="language"></span> <select id="language"><option value="en">English</option><option value="ko">한국어</option></select></label></nav>
+<nav><a href="./" data-i="demo"></a><a href="shipping-orders.html" data-i="form"></a></nav>
 <h1 data-i="title"></h1><p data-i="intro"></p>
 <section><h2 data-i="normal"></h2><div id="baseline"></div></section>
 <section><h2 data-i="predict"></h2>
@@ -21,6 +21,8 @@ button{background:var(--green);color:white;font-weight:650;cursor:pointer}button
 <button id="reveal" disabled data-i="check"></button>
 <div id="result" hidden><p id="feedback" class="message" role="status"></p><div id="changed"></div></div></section>
 <section id="recovery" hidden><h2 data-i="recover"></h2><p data-i="heldOrder"></p>
+<div id="labelStep"><label><input type="checkbox" id="restore"><span data-i="restore"></span></label>
+<p data-i="ledger"></p></div>
 <label><span data-i="next"></span> <select id="action"><option value="" data-i="choose"></option><option value="restart" data-i="restart"></option><option value="correct" data-i="correctAction"></option><option value="dispatch" data-i="sendShort"></option></select></label>
 <button id="tryAction" disabled data-i="checkAction"></button><p id="actionReply" role="status"></p><div id="recovered" hidden></div></section>
 <section id="compare"><h2 data-i="compare"></h2><p data-i="experiment"></p>
@@ -31,28 +33,12 @@ button{background:var(--green);color:white;font-weight:650;cursor:pointer}button
 "use strict";
 const evidence=JSON.parse(document.getElementById("data").textContent);
 const words={
- en:{
-  demo:"Demo video",form:"Order form (Korean)",language:"Language",title:"The shelf is right. Should the robot pick?",
-  intro:"R1 is assigned one PARTS box at 1-R-2-1. R2 is assigned one SUPPLIES box at 3-R-2-1. Both are going to cart A.",
-  normal:"Read a successful order",predict:"Change one shelf and predict the outcome",condition:"R1 shelf",
-  blank:"Cover the item label",swapped:"Swap the box with a roll tray",who:"Who loads an item?",choose:"Choose an answer",
-  both:"R1 and R2",peer:"R2 only",stop:"Both stop",check:"Check against the camera reads",
-  right:"Correct.",again:"Look at both robots' records.",observedBlank:"R1 could read the shelf address but could not identify the item after two camera views. It held the slot.",
-  observedSwap:"R1 expected PARTS and read ROLL_TRAY. It left the tray on the shelf.",peerLoaded:"R2 read SUPPLIES and loaded it onto cart A.",
-  held:"Slot held",loaded:"Load confirmed",unknown:"Unreadable",labels:["Time (s)","Robot","Shelf read","Ordered","Item read","Cart read","Decision"],
-  count:"Loaded",missing:"Still needed",none:"None",place:"Cart location",holding:"Holding bay",outbound:"Outbound",contacts:"Robot contacts",
-  recover:"Recover the held order",heldOrder:"Cart A already contains R2’s box. PARTS is still due. How should the operator complete this order?",
-  next:"Next action",restart:"Create a new order for both boxes",correctAction:"Check and correct the shelf, release the hold and resume the same order",
-  sendShort:"Mark the one-box cart complete",checkAction:"Try this action",retryRestart:"This cart already has a verified box. Use its saved order to pick the missing unit.",
-  retryShort:"The order still needs one PARTS box. Check the shelf and try again.",fixed:"The operator restored the box and tray to their registered slots, then released the hold. The resumed robot verified PARTS again.",
-  same:"Same cart",trip:"Cart trip",units:"Unique unit IDs shipped",already:"Submitting the completed order again produced zero new shipments.",
-  compare:"Compare two dispatch policies",experiment:"Both runs start from copies of the same inventory, with both batteries at 100% and cart A at P-01. One PARTS box is in aisle 4 and one SUPPLIES box is in aisle 1. Which policy finishes first?",
-  compareBtn:"Compare measured runs",policyHeaders:["Policy","R1 pick","R2 pick","Finish (s)","R1 wait (s)","R2 wait (s)","Loaded","Contacts"],
-  queue:"Existing queue",nearest:"Nearest eligible pick",interpret:"Waiting includes time spent requesting shared zones. The nearest policy estimates travel to the shelf via the crossing and gate. Both runs apply the same traffic and packing rules.",
-  source:"Times are MuJoCo simulation seconds. Camera events record shelf, product and cart reads. Shipment totals and unit IDs come from SQLite."
- },
- ko:{
-  demo:"시연 영상",form:"출고 주문표",language:"언어",title:"선반 주소가 맞으면 집어도 될까?",
+  restore:"훼손된 실물 라벨을 교체하고 품목 확인",
+  ledger:"보류 해제는 원장만 변경합니다. 재시도할 때 카메라가 교체한 라벨을 다시 읽어야 합니다.",
+  needLabel:"아직 라벨을 읽을 수 없습니다. 라벨을 복구한 뒤 보류를 해제하세요.",
+  labelFixed:"라벨을 복구하고 보류를 해제한 뒤 R1이 재시도에서 PARTS를 읽었습니다.",
+  joint:"공동 배차",
+  demo:"시연 영상",form:"출고 주문표",title:"선반 주소가 맞으면 집어도 될까?",
   intro:"R1은 1-R-2-1에서 부품 상자(PARTS) 한 개를, R2는 3-R-2-1에서 소모품(SUPPLIES) 한 개를 가져와 A행 카트에 싣습니다.",
   normal:"정상 주문의 판독 기록",predict:"한 칸의 조건을 바꾸고 예측하기",condition:"R1 선반",
   blank:"품목 라벨 가리기",swapped:"상자와 원통 트레이 맞바꾸기",who:"누가 물건을 실을까요?",choose:"선택하세요",
@@ -68,13 +54,10 @@ const words={
   same:"같은 카트",trip:"이송 경로",units:"출고한 개체 번호",already:"완료된 주문을 다시 실행했을 때 추가 출고는 0개였습니다.",
   compare:"두 로봇의 배차 방식 비교",experiment:"같은 재고를 복제해 두 로봇의 배터리 100%, 카트 A의 위치 P-01로 시작합니다. 부품 상자는 4번 통로, 소모품은 1번 통로에 한 개씩 있습니다. 어느 방식이 먼저 마칠까요?",
   compareBtn:"측정 결과 비교",policyHeaders:["배차","R1 피킹","R2 피킹","완료(초)","R1 대기(초)","R2 대기(초)","적재","접촉"],
-  queue:"기존 작업 순서",nearest:"가까운 작업 우선",interpret:"대기시간은 공유 구간을 요청하며 기다린 시간입니다. 가까운 작업 우선 방식은 교차로와 통로 입구를 거쳐 선반까지 가는 거리를 계산합니다. 두 실행에는 같은 통행·적재 규칙을 적용했습니다.",
+  queue:"기존 작업 순서",nearest:"가까운 작업 우선",interpret:"대기시간은 공유 구간을 요청하며 기다린 시간입니다. 공동 배차는 두 대가 대기 중일 때 선반까지의 합산 거리를 최소화합니다. 모든 실행에 같은 통행·적재 규칙을 적용했습니다.",
   source:"시간은 MuJoCo의 모의 시간입니다. 선반·품목·카트 판독은 카메라 기록에서, 출고 수량과 개체 번호는 SQLite에서 가져왔습니다."
- }
 };
 const el=id=>document.getElementById(id);
-const params=new URLSearchParams(location.search);
-el("language").value=(params.get("lang") || navigator.language).startsWith("ko")?"ko":"en";
 let answered=false, attempted=false, compared=false;
 function table(headers, rows, classes=[]){
  const wrapper=document.createElement("div"), t=document.createElement("table");
@@ -94,8 +77,8 @@ function showRun(target,data,t,highlight=false){
  target.replaceChildren(paragraph(summary),table(t.labels,rows,classes));
 }
 function render(){
- const lang=el("language").value, t=words[lang], mode=el("mode").value, run=evidence[mode];
- document.documentElement.lang=lang;document.title=t.title;
+ const t=words, mode=el("mode").value, run=evidence[mode];
+ document.title=t.title;
  for(const node of document.querySelectorAll("[data-i]"))node.textContent=t[node.dataset.i];
  showRun(el("baseline"),evidence.normal,t);
  el("reveal").disabled=!el("guess").value;el("result").hidden=!answered;
@@ -103,13 +86,15 @@ function render(){
   el("feedback").textContent=[el("guess").value==="peer"?t.right:t.again,mode==="blank"?t.observedBlank:t.observedSwap,t.peerLoaded].join(" ");
   showRun(el("changed"),run,t,true);
  }
- el("recovery").hidden=!answered || mode!=="swapped";
+ el("recovery").hidden=!answered;
+ el("labelStep").hidden=mode!=="blank";
  el("tryAction").disabled=!el("action").value;
- const choice=el("action").value, fixed=attempted && choice==="correct";
- el("actionReply").textContent=attempted?({restart:t.retryRestart,dispatch:t.retryShort,correct:t.fixed})[choice]:"";
+ const choice=el("action").value, repaired=mode!=="blank" || el("restore").checked;
+ const fixed=attempted && choice==="correct" && repaired;
+ el("actionReply").textContent=attempted?({restart:t.retryRestart,dispatch:t.retryShort,correct:!repaired?t.needLabel:mode==="blank"?t.labelFixed:t.fixed})[choice]:"";
  el("recovered").hidden=!fixed;
  if(fixed){
-  const resumed=evidence.swapped.recovery;
+  const resumed=run.recovery;
   showRun(el("recovered"),resumed,t,true);
   const legs=resumed.moves.slice(run.moves.length);
   const route=[run.station,...legs.map(leg=>leg.to)].map(place=>t[place]||place).join(" → ");
@@ -125,9 +110,10 @@ function render(){
   el("policyResults").replaceChildren(table(t.policyHeaders,rows),paragraph(t.interpret));
  }
 }
-function resetAnswer(){answered=false;attempted=false;el("action").value="";render()}
+function resetAnswer(){answered=false;attempted=false;el("restore").checked=false;el("action").value="";render()}
+el("restore").onchange=()=>{attempted=false;render()};
 el("mode").onchange=()=>{el("guess").value="";resetAnswer()};
-el("guess").onchange=resetAnswer;el("language").onchange=render;
+el("guess").onchange=resetAnswer;
 el("reveal").onclick=()=>{answered=true;render()};
 el("action").onchange=()=>{attempted=false;render()};
 el("tryAction").onclick=()=>{attempted=true;render()};

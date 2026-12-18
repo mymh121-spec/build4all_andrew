@@ -1,4 +1,4 @@
-"""Exercise the published dispatch lesson and order export with Chromium."""
+"""출고 실습과 주문 내보내기를 브라우저에서 확인한다."""
 import os
 from pathlib import Path
 import re
@@ -16,30 +16,36 @@ const change=(id,value,event='change')=>{
 };
 """
 LESSON = """
-check(document.documentElement.lang==="en","English link");
+check(document.documentElement.lang==="ko" && !byId("language"),"기존 영문 링크도 한국어로 연결");
 check(byId("reveal").disabled && byId("result").hidden,"prediction must come first");
 change("guess","stop"); byId("reveal").click();
-check(byId("feedback").textContent.includes("Look at both robots"),"incorrect prediction feedback");
-check(byId("changed").querySelector("tr.held").textContent.includes("Unreadable"),"held slot");
+check(byId("feedback").textContent.includes("두 로봇의 기록"),"incorrect prediction feedback");
+check(byId("changed").querySelector("tr.held").textContent.includes("판독 불가"),"held slot");
 check(byId("changed").querySelector("tr.loaded").textContent.includes("SUPPLIES"),"peer shipment");
 change("guess","peer"); byId("reveal").click();
-check(byId("feedback").textContent.startsWith("Correct."),"correct prediction");
+check(byId("feedback").textContent.startsWith("맞았습니다."),"correct prediction");
+change("action","correct");byId("tryAction").click();
+check(byId("recovered").hidden && byId("actionReply").textContent.includes("복구"),"ledger alone");
+byId("restore").click();byId("tryAction").click();
+check(!byId("recovered").hidden && byId("recovered").textContent.includes("PARTS #1"),"repair and resume");
+check(byId("actionReply").textContent.includes("라벨"),"Korean repair");
+
 change("mode","swapped"); check(byId("result").hidden,"stale result");
 change("guess","peer"); byId("reveal").click();
 check(byId("changed").querySelector("tr.held").textContent.includes("ROLL_TRAY"),"mismatch");
 change("action","restart"); byId("tryAction").click();
-check(byId("recovered").hidden && byId("actionReply").textContent.includes("already"),"new order feedback");
+check(byId("recovered").hidden && byId("actionReply").textContent.includes("이미"),"new order feedback");
 change("action","dispatch"); byId("tryAction").click();
-check(byId("actionReply").textContent.includes("needs one PARTS"),"short order feedback");
+check(byId("actionReply").textContent.includes("부품 상자 한 개"),"short order feedback");
 change("action","correct"); byId("tryAction").click();
 check(!byId("recovered").hidden && byId("recovered").textContent.includes("SUPPLIES #3"),"existing receipt");
-check(byId("recovered").textContent.includes("Holding bay → P-01 → Outbound"),"resumed cart route");
-change("language","ko");
+check(byId("recovered").textContent.includes("보관장 → P-01 → 출고장"),"resumed cart route");
+
 check(document.documentElement.lang==="ko" && byId("feedback").textContent.includes("맞았습니다"),"language switch");
 check(byId("recovered").textContent.includes("부족") || byId("recovered").textContent.includes("미피킹 없음"),"Korean recovery");
 byId("showCompare").click();
 const results=byId("policyResults").querySelectorAll("tbody tr");
-check(results.length===2 && [...results].every(row=>row.cells[6].textContent==="2" && row.cells[7].textContent==="0"),"policy comparison");
+check(results.length===3 && [...results].every(row=>row.cells[6].textContent==="2" && row.cells[7].textContent==="0"),"policy comparison");
 """
 
 ORDERS = """

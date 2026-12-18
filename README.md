@@ -6,7 +6,7 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 - 제출 마감은 2026년 12월 13일 오후 1시(한국시간)다. 제출물은 3분 이내 시연 영상과 프로젝트 설명이다. [BUILD 4 ALL 제출 안내](https://build4all.devpost.com/#requirements)
 - 심사 기준: [JUDGING_CRITERIA.md](JUDGING_CRITERIA.md)
 
-**제출용 시연 영상(1분 24초)**에서 학생이 B행 주문을 입력하고, 두 로봇이 품목을 판독하고, 목적지 QR 확인 후 네 개를 반출하는 과정을 볼 수 있다. 별도 비교 장면에서는 선반 주소가 맞아도 다른 품목이면 그 칸을 보류한다. [설치 없이 영상 보기](https://mymh121-spec.github.io/build4all_andrew/) · [한국어 실습](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=ko) · [English lesson](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=en) · [영문 제출 설명](docs/SUBMISSION.md)
+**제출용 시연 영상(1분 24초)**에서 학생이 B행 주문을 입력하고, 두 로봇이 품목을 판독하고, 목적지 QR 확인 후 네 개를 반출하는 과정을 볼 수 있다. 별도 비교 장면에서는 선반 주소가 맞아도 다른 품목이면 그 칸을 보류한다. [설치 없이 영상 보기](https://mymh121-spec.github.io/build4all_andrew/) · [한국어 실습](docs/dispatch-lab.html) · [영문 제출 설명](docs/SUBMISSION.md)
 
 어깨 외폭이 약 36 cm인 상체에 맞춰 궤도 베이스를 길이 55 cm, 폭 50 cm로 줄였다. [같은 시점에서 본 수정 전후](docs/media/base-proportions.jpg)
 

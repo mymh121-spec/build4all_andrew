@@ -1,6 +1,6 @@
 # Warehouse Robotics Without a Lab
 
-The shelf address is right. Should the robot pick? In a classroom without a warehouse robot, a student can test that decision by changing an order or covering an item label. The 84-second video follows a four-item order for destination B and shows a separate wrong-item trial. The English and Korean lesson opens in a browser and lets students check their predictions against the two robots’ camera readings. [Watch the demo](https://mymh121-spec.github.io/build4all_andrew/) · [Open the dispatch lesson](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html?lang=en)
+The shelf address is right. Should the robot pick? In a classroom without a warehouse robot, a student can test that decision by changing an order or covering an item label. The 84-second video follows a four-item order for destination B and shows a separate wrong-item trial. The Korean lesson opens in a browser and lets students check their predictions against the two robots’ camera readings. [Watch the demo](https://mymh121-spec.github.io/build4all_andrew/) · [Open the dispatch lesson](https://mymh121-spec.github.io/build4all_andrew/dispatch-lab.html)
 
 ## What students investigate
 
