@@ -7,21 +7,19 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+import aisle_patrol
 import mujoco
 import numpy as np
-
-from arm_target import solve_position
-from aisle_layout import CARGO_LAYOUTS, MAX_RACK_HEIGHT_M, RackHeightError
-from cargo_model import CargoModelError
-import patrol_replay
-from mission_view import MissionView
-from build_scene import TRACK_Y, WHEEL_R, WHEEL_X, build
-from simulation import check_state, duration, step_budget
-import tray_transfer
-import sphere_carry
-import aisle_patrol
 import pallet_order
-
+import patrol_replay
+import sphere_carry
+import tray_transfer
+from aisle_layout import CARGO_LAYOUTS, MAX_RACK_HEIGHT_M, RackHeightError
+from arm_target import solve_position
+from build_scene import TRACK_Y, WHEEL_R, WHEEL_X, build
+from cargo_model import CargoModelError
+from mission_view import MissionView
+from simulation import check_state, duration, step_budget
 
 # 작업대 앞면 x=0.75 m. 정차 중심은 상자의 위치와 왼팔의 도달 거리에 맞춘다.
 PARK_X, PARK_Y = 0.23, 0.0
@@ -417,6 +415,8 @@ def main():
     parser.add_argument("--pick-orders", type=Path, help="날짜별 출고 품목·수량을 지정한 JSON")
     parser.add_argument("--ship-date", help="출고일 (YYYY-MM-DD). 재고 DB에서 날짜를 생략하면 신규 주문 후 후순위 주문을 실행")
     parser.add_argument("--stock-db", type=Path, help="두 로봇 비전 출고에 쓸 섹터 재고 SQLite 파일")
+    parser.add_argument("--scene", type=Path, help="두 로봇 출고에 추가할 장면 JSON")
+    parser.add_argument("--avoid-fixtures", action="store_true", help="대기 위치와 교차로 사이에서 우회")
     parser.add_argument("--dispatch-policy", choices=("queue", "nearest"), default="queue",
                         help="작업 큐 순서 또는 각 로봇의 통로 경유 거리가 짧은 피킹 우선")
     parser.add_argument("--cart-limit", type=int, default=32, help="실습용 카트당 수량 상한(1~32), 실제 배치 공간도 적용")
@@ -434,6 +434,10 @@ def main():
                         help="네 통로의 리프트 목표 변위(cm, 0~25, 기본 10 15 20 25)")
     parser.add_argument("--timeout", type=duration, help="제한 시뮬레이션 시간(기본 18초, 구 35초, 트레이 50초, 4통로 200초, 두 로봇 출고 900초부터 수량별 가산)")
     args = parser.parse_args()
+    if args.scene and not (args.stock_db and args.pick_orders):
+        parser.error("--scene requires --stock-db and --pick-orders")
+    if args.avoid_fixtures and not args.scene:
+        parser.error("--avoid-fixtures requires --scene")
     if args.show_reach and not (args.viewer and args.stock_db and args.pick_orders):
         parser.error("--show-reach requires --viewer, --stock-db and --pick-orders")
     if args.dispatch_policy != "queue" and not args.stock_db:
@@ -463,11 +467,21 @@ def main():
             if args.stock_db is not None:
                 import sqlite3
                 from contextlib import closing
-                from fleet import dispatch_timeout, run as run_fleet
+
+                from fleet import dispatch_timeout
+                from fleet import run as run_fleet
                 from fleet_reach import configure_camera
                 from fleet_scene import build_fleet
-                from sector_stock import battery_levels, connect, dispatch_record, parked_cart_snapshot, product_catalog, run_orders
-
+                from scene_assets import read_scene
+                from sector_stock import (
+                    battery_levels,
+                    connect,
+                    dispatch_record,
+                    parked_cart_snapshot,
+                    product_catalog,
+                    run_orders,
+                )
+                scene = read_scene(args.scene) if args.scene else None
                 initial_batteries = args.battery_start
 
                 def simulate(day, destination, number, order, stock, tasks):
@@ -480,7 +494,7 @@ def main():
                                         swap_units=args.swap_units if tasks else None,
                                         cart_station=saved.get("cart", {}).get("station"),
                                         cart_destination=selected, parked_cart=parked_cart_snapshot(db, day, selected),
-                                        order=order, catalog=catalog, cart_no=number)
+                                        order=order, catalog=catalog, cart_no=number, scene=scene)
                     data = mujoco.MjData(model)
                     context = nullcontext()
                     if args.viewer:
@@ -494,7 +508,7 @@ def main():
                                          on_log=emit, viewer=window, stock=stock, order=order,
                                          battery_percent=levels, destination=destination, catalog=catalog, cart_no=number,
                                          dispatch_policy=args.dispatch_policy, max_load_kg=saved.get("max_load_kg"),
-                                         show_reach=args.show_reach)
+                                         show_reach=args.show_reach, avoid_scene=scene if args.avoid_fixtures else None)
 
                 try:
                     with closing(connect(args.stock_db)) as db:

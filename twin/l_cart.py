@@ -162,6 +162,7 @@ class CartTransfer:
 
     def change(self, phase):
         self.phase = phase
+        self.started_at = self.data.time
         self.log(
             {
                 "t_s": round(self.data.time, 2),
@@ -230,6 +231,8 @@ class CartTransfer:
         stand_off = CART_EYE_X - ROBOT_PIN_X
         y = DOCK[1]
         if self.phase == "approach_bay":
+            if self.data.time - self.started_at > 30:
+                return "cart_approach_failed"
             drive, turn, ready = c.navigate((self.approach_x, c.home[1]), 0)
             following = "align_lane"
         elif self.phase == "align_lane":

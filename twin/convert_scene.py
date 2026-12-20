@@ -1,6 +1,7 @@
 """AHa-3D 장면과 Dust GLB 한 개를 MuJoCo 창고 시험용 JSON으로 변환한다."""
 
 import argparse
+import itertools
 import json
 import math
 import sys
@@ -24,6 +25,40 @@ def fixture(name, points_m, heading, anchor_m, place_m, yaw_deg):
     position = rotation(math.radians(yaw_deg)) @ (center - anchor_m) + place_m
     return {"name": name, "center_m": position.round(7).tolist(), "size_m": (high - low).round(7).tolist(),
             "yaw_deg": round(math.degrees(heading) + yaw_deg, 6)}
+
+
+def split_fixture(name, points, faces, heading, anchor, place, yaw):
+    """Split an upright wall into solid spans between successive height levels."""
+    axes = rotation(heading)
+    local = (points @ axes).round(6)
+    width = int(np.argmax(np.ptp(local[:, :2], axis=0)))
+    levels = np.unique(local[:, 2])
+    if not len(faces) or not 2 <= len(levels) <= 65:
+        raise ValueError(f"{name}의 높이 단면이 너무 복잡하거나 비어 있습니다. 메시를 단순화하세요.")
+    triangles = local[faces]
+    low, high = triangles.min(axis=1), triangles.max(axis=1)
+    bounds = local.min(axis=0), local.max(axis=0)
+    boxes = []
+    for z0, z1 in itertools.pairwise(levels):
+        # Exclude horizontal caps. Sloping faces keep their entire horizontal
+        # projection so a coarse split can overestimate but never cut off a slope.
+        active = (high[:, 2] > z0) & (low[:, 2] < z1)
+        spans = []
+        for left, right in sorted(zip(low[active, width], high[active, width])):
+            if spans and left <= spans[-1][1] + 1e-6:
+                spans[-1][1] = max(spans[-1][1], right)
+            else:
+                spans.append([left, right])
+        for left, right in spans:
+            a, b = (value.copy() for value in bounds)
+            a[width], b[width], a[2], b[2] = left, right, z0, z1
+            boxes.append(fixture(f"{name}/{len(boxes)+1}", np.array([a, b]) @ axes.T,
+                                 heading, anchor, place, yaw))
+            if len(boxes) > 256:
+                raise ValueError("분할된 충돌체가 256개를 넘습니다.")
+    if not boxes:
+        raise ValueError(f"{name}의 수직 단면을 찾을 수 없습니다.")
+    return boxes
 
 
 def open_room(bpy, path):
@@ -112,9 +147,17 @@ def convert(args):
         for name in args.objects:
             if name not in objects:
                 raise ValueError(f"{name} 메시를 찾을 수 없습니다. --list-objects로 이름을 확인하세요.")
-            points, heading = geometry(objects[name], graph)
-            scene["fixtures"].append(fixture(name, points * scale, heading, args.anchor_m,
-                                             args.place_m, args.yaw_deg))
+            obj = objects[name]
+            if name in args.split:
+                points, faces = geometry(obj, graph, triangles=True)
+                matrix = obj.evaluated_get(graph).matrix_world
+                heading = math.atan2(matrix[1][0], matrix[0][0])
+                scene["fixtures"].extend(split_fixture(name, points * scale, faces, heading,
+                                                       args.anchor_m, args.place_m, args.yaw_deg))
+            else:
+                points, heading = geometry(obj, graph)
+                scene["fixtures"].append(fixture(name, points * scale, heading, args.anchor_m,
+                                                 args.place_m, args.yaw_deg))
     if args.dust:
         scene["part"] = dust_part(bpy, args)
     validate(scene)
@@ -132,6 +175,7 @@ def main():
     parser.add_argument("--aha", type=Path, help=".blend 또는 scene이 있는 AHa-3D 결과 JSON")
     parser.add_argument("--list-objects", action="store_true")
     parser.add_argument("--object", dest="objects", action="append", help="고정물 메시 이름. 여러 번 지정 가능")
+    parser.add_argument("--split", action="append", default=[], help="--object 중 문틀처럼 단면을 분할할 메시 이름")
     parser.add_argument("--anchor-m", nargs=3, type=float, default=(0, 0, 0), help="촬영 공간의 기준점")
     parser.add_argument("--place-m", nargs=3, type=float, default=(0, 0, 0), help="창고에서 기준점이 놓일 위치")
     parser.add_argument("--yaw-deg", type=float, default=0)
@@ -150,6 +194,8 @@ def main():
             parser.error("--aha 또는 --dust 입력과 --output이 필요합니다.")
         if bool(args.aha) != bool(args.objects):
             parser.error("--aha와 --object를 함께 지정하세요.")
+        if set(args.split) - set(args.objects or []):
+            parser.error("--split에 지정한 메시도 --object에 포함하세요.")
         if args.dust and (not args.mount or args.size_mm is None):
             parser.error("--dust에는 --mount와 --size-mm가 필요합니다.")
         if not args.dust and (args.mount or args.size_mm is not None):

@@ -16,12 +16,26 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 
 ## 복원한 공간에서 로봇 두 대 비교하기
 
-[AHa-3D·Dust 변환과 적재 평가](docs/REAL2SIM.md)에서 Blender 장면의 벽을 추가하고 GLB 부품을 로봇에 장착할 수 있다. AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다. 아래 예제는 별도 모델 없이 R1의 진로를 막고 R2와 비교한다. 준비는 다음 절을 따른다.
+[AHa-3D·Dust 변환과 적재 평가](docs/REAL2SIM.md)에서 Blender 장면의 벽을 추가하고 GLB 부품을 로봇에 장착할 수 있다. AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다. 아래 예제는 [실행 환경을 준비](#준비)한 뒤 R1의 진로를 막고 R2와 비교한다.
 
 ```powershell
 python.exe twin/scene_preview.py examples/real2sim/blocked.json --output real2sim-local/sample-view
 python.exe twin/robot_benchmark.py --scene examples/real2sim/blocked.json --timeout 150 --output real2sim-local/sample-results
 ```
+
+## 장애물 우회와 주행 제어기 비교
+
+같은 MuJoCo 궤도 로봇 두 대가 교차로를 지난다. 1.2초에 장애물이 나타나면 두 대가 경로를 다시 찾고 R2가 R1에 양보한다. PID, Pure Pursuit, MPC를 같은 초기 조건에서 실행한다. 아래 명령은 [준비](#준비)를 마친 PC에서 실행할 수 있으며 로컬 LLM이나 API 키가 필요 없다.
+
+```powershell
+python.exe twin/drive_model.py
+python.exe twin/navigation_lab.py --model real2sim-local/drive/model.json --svg real2sim-local/routes.svg
+python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/blocked.json --avoid-fixtures
+```
+
+![세 제어기의 우회 궤적과 로봇 중심 간 거리](docs/media/navigation-comparison.svg)
+
+[출고 실패 기록, 장애물 회피, 제어기 비교와 구동 모델 보정](docs/NAVIGATION.md) · [고정물 분할과 장착 부품 간격 검사](docs/REAL2SIM.md)
 
 ## 준비
 

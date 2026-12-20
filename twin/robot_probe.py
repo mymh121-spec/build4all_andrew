@@ -12,6 +12,7 @@ from fleet import run
 from fleet_cargo import PRODUCTS
 from fleet_reach import configure_camera
 from fleet_scene import build_fleet
+from part_clearance import PartClearance
 from scene_assets import read_scene
 from sector_stock import SECTORS
 
@@ -20,7 +21,7 @@ class _Placed(Exception):
     """End this measurement before cart towing starts."""
 
 
-def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False, scene=None):
+def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False, scene=None, avoid=False):
     if robot not in ("R1", "R2") or sector not in SECTORS:
         raise ValueError("로봇 번호와 선반 주소를 확인하세요.")
     if not math.isfinite(mass_kg) or mass_kg <= 0:
@@ -34,6 +35,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
     stock = [{"id": 1, "sector": sector, "slot": 1, "sku": "PARTS"}]
     model = build_fleet(stock, order=order, cart_station="P-01", catalog=catalog, scene=scene)
     data = mujoco.MjData(model)
+    clearance = PartClearance(model)
     index = 0 if robot == "R1" else 1
     levels = [100.0, 100.0]
     levels[index] = battery
@@ -58,10 +60,12 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
 
     def observe(state, carriers):
         carrier = carriers[index]
+        result["realignments"] = carrier.realignments
+        result["detours"] = carrier.detours
         if carrier.phase == "withdraw" and carrier.receipt:
             offset = np.linalg.norm(state.geom_xpos[carrier.g, :2] - carrier.target)
             result.update(result="placed", phase=carrier.phase, offset_mm=round(float(offset) * 1000, 2),
-                          battery=carrier.battery.report())
+                          battery=carrier.battery.report(), motion=carrier.motion())
             raise _Placed
 
     context = nullcontext()
@@ -75,13 +79,18 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         try:
             final, _ = run(model, data, stock, timeout, stock=stock, order=order, catalog=catalog,
                            battery_percent=levels, pick_robot=robot, on_log=record,
-                           on_frame=observe, viewer=window, show_reach=robot)
+                           on_frame=observe, viewer=window, show_reach=robot, clearance=clearance,
+                           avoid_scene=scene if avoid else None)
         except _Placed:
             pass
         else:
             result.update(result=final["result"], phase=final["states"][robot], battery=final["batteries"][robot])
+            result["detours"] = final["detours"].get(robot, [])
+            result["motion"] = final.get("motion", {}).get(robot)
             if "fixture_contact" in final:
                 result["fixture_contact"] = final["fixture_contact"]
+    if clearance.report:
+        result["part_clearance"] = clearance.report
     return {
         **result,
         "t_s": round(data.time, 2),
@@ -100,7 +109,10 @@ def main():
     parser.add_argument("--timeout", type=float, default=270.0, help="한 번의 시험에 허용할 모의 초")
     parser.add_argument("--viewer", action="store_true", help="시험 중 선택한 로봇의 구동 범위 표시")
     parser.add_argument("--scene", help="convert_scene.py로 준비한 고정물·부품 JSON")
+    parser.add_argument("--avoid-fixtures", action="store_true", help="대기 위치와 교차로 사이에서 우회")
     args = parser.parse_args()
+    if args.avoid_fixtures and not args.scene:
+        parser.error("--avoid-fixtures requires --scene")
     try:
         scene = read_scene(args.scene) if args.scene else None
     except (OSError, ValueError) as error:
@@ -111,7 +123,7 @@ def main():
         for robot in robots:
             try:
                 row = measure(robot, args.sector, mass, battery=args.battery,
-                              timeout=args.timeout, viewer=args.viewer, scene=scene)
+                              timeout=args.timeout, viewer=args.viewer, scene=scene, avoid=args.avoid_fixtures)
             except ValueError as error:
                 parser.error(str(error))
             print(json.dumps(row, ensure_ascii=False, allow_nan=False), flush=True)

@@ -11,8 +11,16 @@ from functools import partial
 from html import escape
 from pathlib import Path
 
-from fleet_cargo import (PRODUCTS as CATALOG, cage_plan, packing_version, read_product, split_carts,
-                         cart_label, payload_kg, check_load_limit)
+from fleet_cargo import PRODUCTS as CATALOG
+from fleet_cargo import (
+    cage_plan,
+    cart_label,
+    check_load_limit,
+    packing_version,
+    payload_kg,
+    read_product,
+    split_carts,
+)
 from pallet_order import DECK
 
 LEVEL_HEIGHTS = (DECK, 1.10, 2.00)
@@ -92,7 +100,7 @@ def connect(path, *, create=False):
     db.execute("PRAGMA foreign_keys=ON")
     try:
         if (
-            db.execute("PRAGMA user_version").fetchone()[0] < 12
+            db.execute("PRAGMA user_version").fetchone()[0] < 13
             and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'").fetchone()
         ):
             with db:
@@ -163,7 +171,11 @@ def upgrade_item_history(db):
                spec TEXT NOT NULL)""")
     if "expected_cart_id" not in {c[1] for c in db.execute("PRAGMA table_info(load_refusals)")}:
         db.execute("ALTER TABLE load_refusals ADD COLUMN expected_cart_id TEXT")
-    db.execute("PRAGMA user_version=12")
+    db.execute("""CREATE TABLE IF NOT EXISTS dispatch_attempts(
+        id INTEGER PRIMARY KEY, at_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        day TEXT NOT NULL, route TEXT NOT NULL, cart_no INTEGER NOT NULL,
+        manifest TEXT NOT NULL, report TEXT NOT NULL)""")
+    db.execute("PRAGMA user_version=13")
 
 
 def product_catalog(db):
@@ -457,9 +469,18 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
         else:
             report, receipts = {"result": "needs_review", "misplacements": []}, []
         report.update(planned_load_kg=planned_kg, max_load_kg=max_load_kg)
+
+        def record_attempt(remaining):
+            if tasks or legacy_docked:
+                entry = dict(report, remaining_to_commit=dict(remaining))
+                db.execute("""INSERT INTO dispatch_attempts(day, route, cart_no, manifest, report)
+                              VALUES(?,?,?,?,?)""", (day, destination, cart_no, json.dumps(order),
+                                                    json.dumps(entry, allow_nan=False)))
+
         available = {u["id"]: u for u in stock if not (u.get("misplaced_sku") or u.get("label_unreadable"))}
         rejected = record_misplacements(db, day, report.get("misplacements", []), available)
         if report["result"] not in ("passed", "partial", "needs_review"):
+            record_attempt(needed)
             refusal = report.get("refused_load")
             if refusal:
                 db.execute("""INSERT INTO load_refusals(ship_date,destination,robot,unit,scanned_cart,reason,t_s,expected_cart_id)
@@ -524,6 +545,7 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
         )
         if previous and last.get("jaw_contacts_n"):
             report["jaw_contacts_n"] = {**last["jaw_contacts_n"], **report.get("jaw_contacts_n", {})}
+        record_attempt(outstanding)
         db.execute(
             """INSERT INTO dispatches(day,manifest,result,route,cart_no) VALUES(?,?,?,?,?) ON CONFLICT(day,route,cart_no)
                    DO UPDATE SET result=excluded.result""",
@@ -620,6 +642,18 @@ def run_orders(db, orders, simulate, on_result, *, include_deferred, by_destinat
     return completed
 
 
+def load_text(result):
+    mass, limit = result.get("pallet_load_kg"), result.get("max_load_kg")
+    text = "측정 전" if mass is None else f"{mass:.6f} kg"
+    if limit is not None:
+        text += f" / {limit:.6f} kg"
+        if result.get("load_limit_exceeded"):
+            text += " (한도 초과)"
+        elif mass is not None and mass > limit:
+            text += " (계산 허용 오차 이내)"
+    return text
+
+
 def write_report(db, path):
     """입고 당시 위치와 현재 칸을 한 시점의 읽기 트랜잭션에서 내보낸다."""
     if path.suffix.lower() != ".html":
@@ -698,11 +732,7 @@ def write_report(db, path):
                 for m in cart["moves"]
             )
             doors = "양쪽 잠김" if cart.get("doors_locked") else "기록 없음" if "doors_locked" not in cart else "미잠금"
-            mass = result.get("pallet_load_kg")
-            limit = result.get("max_load_kg")
-            load = "기록 없음" if mass is None else f"{mass:.3f} kg"
-            if limit is not None:
-                load += f" / {limit:g} kg"
+            load = load_text(result)
             cart_rows.append(
                 f"<tr><th>{escape(day)} · {cart_label(route, number)}행</th><td>{station_names[cart['station']]}</td>"
                 f"<td>{load}</td><td>{doors}</td><td>{moves}</td></tr>"
@@ -730,6 +760,17 @@ def write_report(db, path):
         if shortages
         else ""
     )
+    attempts = []
+    for seq, day, route, number, payload in db.execute(
+            "SELECT id,day,route,cart_no,report FROM dispatch_attempts ORDER BY id DESC"):
+        obs = json.loads(payload)
+        remaining = sum(obs["remaining_to_commit"].values()) if "remaining_to_commit" in obs else "—"
+        attempts.append(f"<tr><td>{seq}</td><td>{escape(day)} · {cart_label(route, number)}</td>"
+                        f"<td>{escape(obs['result'])}</td><td>{obs.get('verified_packages', 0)}</td><td>{remaining}</td>"
+                        f"<td>{obs['planned_load_kg']:.3f} kg</td><td>{load_text(obs)}</td></tr>")
+    attempt_table = ("<h2>운행 시도 이력</h2><table><tr><th>순번</th><th>주문</th><th>종료 사유</th>"
+                     "<th>적재 확인</th><th>미확정 수량</th><th>계획량</th><th>측정량 / 한도</th></tr>"
+                     + "".join(attempts) + "</table>") if attempts else ""
     html = f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>섹터 재고와 입출고 이력</title><style>*{{box-sizing:border-box}}body{{background:#f4f4eb;color:#223b37;
     font:16px/1.6 system-ui,sans-serif;max-width:960px;margin:40px auto;padding:0 18px}}h1,h2,p{{margin:0 0 8px}}
@@ -740,7 +781,7 @@ def write_report(db, path):
     @media(max-width:600px){{main{{grid-template-columns:1fr}}}}</style>
     <h1>섹터 재고와 입출고 이력</h1><p>{stamp} 기준 · 보관 중 {len(stock)}개 · 동쪽 팔레트에서 통로 안을 바라본 기준으로 라인-좌우-섹터-단을 표시합니다.</p>
     <table><thead><tr><th>통로</th><th>왼쪽 L</th><th>오른쪽 R</th></tr></thead><tbody>{"".join(faces)}</tbody></table>
-    {deferred_table}{cart_table}<main>{"".join(blocks)}</main></html>"""
+    {deferred_table}{cart_table}{attempt_table}<main>{"".join(blocks)}</main></html>"""
     path.write_text(html, encoding="utf-8")
 
 
@@ -770,6 +811,7 @@ def main():
     subs.add_parser("cart", help="날짜별 롤테이너 반입·반출 및 정차 위치 조회").add_argument("--day")
     subs.add_parser("deferred", help="후순위 주문별 주문·적재·미피킹 수량 조회")
     subs.add_parser("refusals", help="카트 적재가 거부된 개체, 목적지, QR 판독 및 사유 조회")
+    subs.add_parser("attempts", help="출고 확정 전 중단된 운행을 포함한 시도별 상세 기록")
     sub = subs.add_parser("history")
     sub.add_argument("--sector", type=canonical, choices=SECTORS)
     args = parser.parse_args()
@@ -801,6 +843,13 @@ def main():
                 return
             else:
                 db.execute("BEGIN")
+            if args.cmd == "attempts":
+                for row in db.execute("SELECT * FROM dispatch_attempts ORDER BY id"):
+                    event = dict(row)
+                    for key in ("manifest", "report"):
+                        event[key] = json.loads(event[key])
+                    print(json.dumps(event, ensure_ascii=False))
+                return
             if args.cmd == "refusals":
                 for row in db.execute("SELECT * FROM load_refusals ORDER BY id"):
                     event = dict(row)

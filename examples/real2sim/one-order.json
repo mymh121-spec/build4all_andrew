@@ -1,0 +1,5 @@
+{
+  "orders": [
+    {"ship_date": "2027-03-03", "destination": "A", "items": {"PARTS": 1}}
+  ]
+}

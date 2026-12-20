@@ -85,7 +85,7 @@ python twin/run_warehouse.py --stock-db warehouse.sqlite3 --pick-orders examples
 
 `python twin/sector_stock.py --db warehouse.sqlite3 cart`로 카트별 결과를 읽는다. `python twin/sector_stock.py --db warehouse.sqlite3 report --output stock.html`로 만든 재고표에는 적재량과 한도가 함께 표시된다. 과거 기록에 kg 값이 없으면 ‘기록 없음’으로 표시한다.
 
-배정할 때는 등록 질량을 그대로 비교한다. 견인 직전에는 시뮬레이션으로 계산한 하중을 다시 확인한다. 접촉 계산의 작은 변동을 감안해 표시 눈금 0.001 kg의 절반인 0.0005 kg까지만 오차를 허용한다. 한도 0.400 kg에 0.430 kg이 감지되면 결과에 `load_limit_exceeded: true`가 표시되고 카트가 정지한다. 실물 장비의 과부하 차단 기능이나 정격하중은 검증하지 않았다. 접촉력과 그리퍼 힘은 진단용으로 N 단위를 유지한다.
+배정할 때는 등록 질량을 그대로 비교한다. 견인 직전에는 시뮬레이션으로 계산한 하중을 다시 확인한다. 접촉 계산의 작은 변동을 감안해 0.0005 kg까지만 오차를 허용한다. 재고표에서 측정량과 한도를 소수 여섯 자리로 표시한다. 한도 0.400 kg에 0.430 kg이 감지되면 결과에 `load_limit_exceeded: true`가 표시되고 카트가 정지한다. 실물 장비의 과부하 차단 기능이나 정격하중은 검증하지 않았다. 접촉력과 그리퍼 힘은 진단용으로 N 단위를 유지한다.
 
 ## A행과 B행 롤테이너
 
@@ -346,6 +346,8 @@ python -m unittest discover -s tests -p "test_mixed_cargo.py" -v
 지름 5.2 cm, 길이 16 cm인 맨원통 한 개에는 폭 18 cm, 깊이 21 cm의 자리를 배정한다. 폭에는 벌린 손가락이 빠져나갈 공간이, 깊이에는 양 끝의 고정 턱과 내려놓을 때의 위치 오차가 포함된다. 원통이 한쪽 턱에 걸쳐 기울어진 채로 있으면 적재 완료로 기록하지 않는다.
 
 목적지 QR 불일치, 판독 실패, 브레이크 풀림으로 적재가 거부되면 `refusals`에서 출고일, 로봇, 화물, 목적지, 판독값과 사유를 조회할 수 있다. 같은 날짜와 목적지의 완료 주문을 다시 실행하면 `already_dispatched`를 반환한다.
+
+`python twin/sector_stock.py --db warehouse.sqlite3 attempts`로 중단된 운행까지 조회한다. `remaining_to_commit`은 그 시도 직후 장부에 아직 반영하지 못한 품목과 수량이다. [오배치 재현과 고정물 우회](NAVIGATION.md)에서 실패 이력, 정렬 보정과 카트 복귀를 함께 확인할 수 있다.
 
 ## 데모 영상 녹화
 

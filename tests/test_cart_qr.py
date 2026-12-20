@@ -155,7 +155,7 @@ class CartRouteTest(unittest.TestCase):
             self.assertEqual((row["expected_cart_id"], row["scanned_cart"]), ("기록 없음", "A-02"))
             with closing(connect(path)) as upgraded:
                 self.assertIsNone(upgraded.execute("SELECT expected_cart_id FROM load_refusals").fetchone()[0])
-                self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 12)
+                self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 13)
 
     def test_existing_shipments_default_to_a_without_fabricated_qr(self):
         with tempfile.TemporaryDirectory() as tmp:

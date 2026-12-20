@@ -38,8 +38,11 @@ from fleet_scene import (
     tag_x,
 )
 from l_cart import CART_OFFSETS, CartTransfer
+from navigation import plan as plan_transit
+from navigation import scene_walls
 from packing import packed_load_fits
 from pallet_order import DECK
+from part_clearance import PartClearance
 from roll_handling import inside_tray, roll_pose, roll_supported
 from scene_assets import FIXTURE
 from sector_stock import SECTORS
@@ -158,6 +161,12 @@ class Carrier:
         self.receipt = None
         self.rejected_sku = None
         self.held = 0.0
+        self.recovering = False
+        self.realignments = 0
+        self.placement_adjustments = []
+        self.walls = []
+        self.detours = []
+        self.route = None
 
     def start(self, u, index, slot, lower):
         self.unit = u
@@ -186,6 +195,7 @@ class Carrier:
         self.top = self.d.site(f"unit{u['id']}_top")
         self.grip = None if self.handling == "jaws" else self.m.equality(f"{self.name}_unit{u['id']}_grip").id
         self.support = self.m.geom("pallet_deck").id if lower is None else lower
+        self.center_stack = lower is not None and self.handling == "box"
         self.target = (
             self.dock + (slot.x, slot.y) if lower is None else self.d.geom_xpos[lower, :2].copy()
         )
@@ -204,6 +214,8 @@ class Carrier:
 
     def change(self, phase):
         self.phase, self.held = phase, 0.0
+        self.route = None
+        self.recovering = False
         self.phase_started_at = self.d.time
         self.log(
             {
@@ -265,6 +277,78 @@ class Carrier:
             and abs(self.gyro[2]) < 0.05
         )
         return drive, turn, ready
+
+    def recover_alignment(self, point, axis):
+        """Turn to the waypoint, close the residual gap, then align the chassis."""
+        delta = point - self.base.xpos[:2]
+        distance = math.hypot(*delta)
+        yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
+        # Once lateral error is small, straighten while closing the longitudinal gap.
+        yaw_error = math.remainder(axis - yaw, math.tau)
+        if distance < .035 and abs(yaw_error) < (.035 if axis == 0 else .09):
+            settled = math.hypot(*self.vel[:2]) < .022 and abs(self.gyro[2]) < .05
+            # Stop the straight approach before rotating to face the pallet.
+            # For the final turn use a proportional correction without a minimum pulse.
+            deadband = .035 if axis == 0 else .017
+            turn = 0. if abs(yaw_error) < deadband else 3.4 * yaw_error
+            return 0., turn, settled and abs(yaw_error) < .035
+        side = delta[1] * math.cos(axis) - delta[0] * math.sin(axis)
+        if abs(side) < .025 and abs(math.remainder(axis - yaw, math.tau)) < .35:
+            return self.navigate(point, axis, tolerance=.035)
+        bearing = math.atan2(delta[1], delta[0])
+        direction = 1 if math.cos(bearing - yaw) >= 0 else -1
+        heading = axis if distance < .035 else bearing + (math.pi if direction < 0 else 0)
+        error = math.remainder(heading - yaw, math.tau)
+        drive = direction * min(.15, distance * 1.8) if distance >= .035 and abs(error) < .20 else 0.
+        turn = math.copysign(np.clip(3.4 * abs(error), .32, 1.3), error) if abs(error) > .012 else 0.
+        return drive, turn, False
+
+    def home_transit(self, goal):
+        """Keep the detour inside this robot's outside apron under the east lock."""
+        if self.route is None:
+            south = self.home[1] < 0
+            bounds = (5.8, -5.8, 9.6, -3.) if south else (5.8, 3., 9.6, 5.8)
+            self.route = plan_transit(self.base.xpos[:2], goal, self.walls, bounds)
+            if len(self.route) > 2 and self.phase == "return_home":
+                # Finish with a straight reverse into the original parking pose.
+                # The subsequent cart tow starts along the horizontal axis.
+                staging = (goal[0] + .85, goal[1])
+                first = plan_transit(self.base.xpos[:2], staging, self.walls, bounds)
+                last = plan_transit(staging, goal, self.walls, bounds)
+                if first:
+                    elbow = (staging[0], first[-2][1])
+                    if (math.dist(elbow, first[-2]) > .5 and math.dist(elbow, staging) > .5
+                            and len(plan_transit(first[-2], elbow, self.walls, bounds)) == 2
+                            and len(plan_transit(elbow, staging, self.walls, bounds)) == 2):
+                        first.insert(-1, elbow)
+                self.route = [*first, goal] if first and len(last) == 2 else []
+            if len(self.route) != 2:
+                self.detours.append({"phase": self.phase, "path_m": self.route, "t_s": round(self.d.time, 2)})
+            self.leg = 1
+            self.leg_time = self.d.time
+        if not self.route:
+            return "no_route"
+        if len(self.route) == 2:
+            return self.navigate(goal, 0, tolerance=.035)
+        elapsed = self.d.time - self.leg_time
+        if elapsed > 25:
+            return "detour_alignment_failed"
+        p, q = self.route[self.leg-1:self.leg+1]
+        axis = math.pi / 2 if abs(q[1] - p[1]) > abs(q[0] - p[0]) else 0.
+        v, w, ready = self.navigate(q, axis, tolerance=.035)
+        if elapsed > 10 and not ready:
+            v, w, ready = self.recover_alignment(q, axis)
+        if ready and self.leg < len(self.route)-1:
+            self.leg += 1
+            self.leg_time = self.d.time
+            return 0., 0., False
+        return v, w, ready
+
+    def motion(self):
+        return {"yaw_rad": round(math.atan2(self.base.xmat[3], self.base.xmat[0]), 5),
+                "speed_m_s": round(math.hypot(*self.vel[:2]), 5),
+                "yaw_rate_rad_s": round(float(self.gyro[2]), 5),
+                "xy_m": self.base.xpos[:2].round(5).tolist()}
 
     def on_source_shelf(self, geom):
         bottom = self.d.geom_xpos[geom, 2] - half_z(self.m, self.d, geom)
@@ -396,8 +480,28 @@ class Carrier:
             tol = 0.016 if phase == "dock_pallet" else 0.035
             if self.height[0] > 0.23:
                 drive, turn, ready = self.navigate(point, axis, at, tol)
+                if self.walls and phase in ("leave_home", "return_home"):
+                    command = self.home_transit(point)
+                    if isinstance(command, str):
+                        return command
+                    drive, turn, ready = command
+                if phase in ("approach_cart", "face_cart", "realign_pallet"):
+                    elapsed = self.d.time - self.phase_started_at
+                    if elapsed > 30:
+                        return "cart_alignment_failed"
+                    if elapsed > 7 and not ready and not self.recovering:
+                        self.recovering = True
+                        self.realignments += 1
+                    if self.recovering:
+                        drive, turn, ready = self.recover_alignment(point, axis)
                 if phase == "dock_pallet":
                     ready = ready and abs(point[1] - at[1]) < 0.006
+                    if self.d.time - self.phase_started_at > 20:
+                        return "dock_alignment_failed"
+                    if (self.d.time - self.phase_started_at > 6 and np.linalg.norm(point - at) < tol
+                            and abs(point[1] - at[1]) < .006 and abs(self.base.xmat[0]) < .030
+                            and self.base.xmat[3] > 0):
+                        drive = turn = 0.
                 if at is not None and abs(point[1] - at[1]) < 0.001 and abs(point[0] - at[0]) >= tol:
                     if self.dock_retries >= 2:
                         return "dock_alignment_failed"
@@ -439,6 +543,14 @@ class Carrier:
         elif phase == "lower":
             top = self.d.geom_xpos[self.support, 2] + half_z(self.m, self.d, self.support)
             bottom = self.d.geom_xpos[self.g, 2] - half_z(self.m, self.d, self.g)
+            # Correct depth once, in free space. Never move the scoring target.
+            if self.center_stack and self.d.time - self.phase_started_at >= .36 and bottom > top + .01:
+                error = self.target[1] - self.d.geom_xpos[self.g, 1]
+                delta = float(np.clip(error, -.025, .025))
+                self.cart_reach = float(np.clip(self.cart_reach + delta, 0, REACH_TRAVEL))
+                reach_target = self.cart_reach
+                self.placement_adjustments.append({"unit": self.unit["id"], "depth_mm": round(delta * 1000, 3)})
+                self.center_stack = False
             z = self.lift[0] + top - 0.002 - bottom
             ready = normal_force(self.m, self.d, self.g, self.support) > 0.25
             next_phase = "release"
@@ -534,6 +646,8 @@ def run(
     on_log,
     viewer=None,
     on_frame=None,
+    clearance=None,
+    avoid_scene=None,
     on_scan=None,
     on_item_scan=None,
     on_cart_scan=None,
@@ -561,6 +675,9 @@ def run(
         raise ValueError("R1과 R2의 초기 배터리 잔량을 각각 지정하세요.")
     carriers = [Carrier(m, d, i, traffic, on_log, cartons, battery_percent[i], destination, catalog, cart_no) for i in range(2)]
     dock = carriers[0].dock
+    if avoid_scene:
+        for c in carriers:
+            c.walls = scene_walls(avoid_scene, height=2.5)
     roots = m.body_rootid[m.geom_bodyid]
     owners = np.zeros(m.ngeom, dtype=int)
     for i, c in enumerate(carriers, 1):
@@ -601,6 +718,7 @@ def run(
     fixture_mask = np.zeros(m.ngeom, dtype=bool)
     fixture_mask[fixture_ids] = True
     fixture_contact = None
+    clearance = clearance or PartClearance(m)
     remaining = step_budget(timeout, m.opt.timestep)
     reader = reader or Reader()
     item_reader = Reader(ITEM_MARKERS, item_codes(catalog))
@@ -643,6 +761,9 @@ def run(
             "result": reason,
             "t_s": round(d.time, 2),
             "robot_contacts": collisions,
+            "realignments": {c.name: c.realignments for c in carriers},
+            "detours": {c.name: c.detours for c in carriers if c.detours},
+            "placement_adjustments": [a for c in carriers for a in c.placement_adjustments],
             "min_center_distance_m": round(min_distance, 3),
             "both_moving_s": round(concurrent, 2),
             "waiting_s": {c.name: round(c.wait_s, 2) for c in carriers},
@@ -662,6 +783,10 @@ def run(
         }
         if fixture_contact:
             report["fixture_contact"] = fixture_contact
+        if reason != "simulation_error":
+            report["motion"] = {c.name: c.motion() for c in carriers}
+        if clearance.report:
+            report["part_clearance"] = clearance.report
         if failed_robot:
             report["failed_robot"] = failed_robot.name
             if reason == "jaw_contact_missing":
@@ -695,7 +820,8 @@ def run(
                 obstacle = pairs[row, col]
                 body = m.geom_bodyid[pairs[row, 1 - col]]
                 fixture_contact = {"object": m.geom(obstacle).name.removeprefix(FIXTURE),
-                                   "body": m.body(body).name, "root": m.body(m.body_rootid[body]).name}
+                                   "body": m.body(body).name, "root": m.body(m.body_rootid[body]).name,
+                                   "initial": d.time == 0}
                 return "fixture_contact"
         return None
 
@@ -723,6 +849,8 @@ def run(
         report["stopped"] = steady * m.opt.timestep >= 0.20
         return report, partial
 
+    if clearance.report:
+        clearance.sample(m, d)
     if fixture_ids and (failure := contact_failure()):
         return result(failure)
     if not cart.secured() or d.eq_active[cart.hitch]:
@@ -801,9 +929,9 @@ def run(
                 elif all_parked:
                     break
             wall = time.monotonic()
-            clearance = float(np.linalg.norm(carriers[0].base.xpos[:2] - carriers[1].base.xpos[:2]))
-            min_distance = min(min_distance, clearance)
-            if clearance < 1.20:
+            distance = float(np.linalg.norm(carriers[0].base.xpos[:2] - carriers[1].base.xpos[:2]))
+            min_distance = min(min_distance, distance)
+            if distance < 1.20:
                 return brake()
             if remaining <= 0 or (viewer and not viewer.is_running()):
                 return result("timeout" if remaining <= 0 else "cancelled")
@@ -852,6 +980,8 @@ def run(
                 if failure := contact_failure():
                     return result(failure)
             mujoco.mj_forward(m, d)
+            if clearance.report:
+                clearance.sample(m, d)
             if fixture_ids and (failure := contact_failure()):
                 return result(failure)
             if trays:
@@ -928,6 +1058,11 @@ def run(
     if missing:
         status = "partial" if placements else "needs_review"
     report, _ = result(status if stable else "unstable_load")
+    shift = d.geom_xpos[deck, :2] - dock
+    report["placement_offsets_mm"] = {
+        str(i + 1): round(float(np.linalg.norm(d.geom_xpos[g, :2] - target - shift)) * 1000, 4)
+        for i, (g, _, target) in placements.items()
+    }
     report.update(
         packed_poses={
             str(index + 1): [*(d.geom_xpos[g, :2] - d.geom_xpos[deck, :2]).tolist(),

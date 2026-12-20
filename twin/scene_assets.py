@@ -61,6 +61,9 @@ def validate(scene):
         raise ValueError("삼각형의 정점 번호를 확인하세요.")
     if np.max(np.abs(verts)) > 5 or np.linalg.matrix_rank(verts - verts[0]) < 3:
         raise ValueError("부품은 3차원 입체여야 합니다. 중심과 m 단위를 확인하세요.")
+    a, b, c = verts[faces].transpose(1, 0, 2)
+    if np.any(np.linalg.norm(np.cross(b - a, c - a), axis=1) == 0):
+        raise ValueError("면적이 0인 삼각형을 제거하세요.")
     return scene
 
 
