@@ -12,6 +12,7 @@ from fleet import run
 from fleet_cargo import PRODUCTS
 from fleet_reach import configure_camera
 from fleet_scene import build_fleet
+from scene_assets import read_scene
 from sector_stock import SECTORS
 
 
@@ -19,7 +20,7 @@ class _Placed(Exception):
     """End this measurement before cart towing starts."""
 
 
-def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False):
+def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=False, scene=None):
     if robot not in ("R1", "R2") or sector not in SECTORS:
         raise ValueError("로봇 번호와 선반 주소를 확인하세요.")
     if not math.isfinite(mass_kg) or mass_kg <= 0:
@@ -31,7 +32,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
     catalog = {**PRODUCTS, "PARTS": replace(PRODUCTS["PARTS"], mass=mass_kg)}
     order = {"PARTS": 1}
     stock = [{"id": 1, "sector": sector, "slot": 1, "sku": "PARTS"}]
-    model = build_fleet(stock, order=order, cart_station="P-01", catalog=catalog)
+    model = build_fleet(stock, order=order, cart_station="P-01", catalog=catalog, scene=scene)
     data = mujoco.MjData(model)
     index = 0 if robot == "R1" else 1
     levels = [100.0, 100.0]
@@ -79,6 +80,8 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
             pass
         else:
             result.update(result=final["result"], phase=final["states"][robot], battery=final["batteries"][robot])
+            if "fixture_contact" in final:
+                result["fixture_contact"] = final["fixture_contact"]
     return {
         **result,
         "t_s": round(data.time, 2),
@@ -96,14 +99,19 @@ def main():
     parser.add_argument("--battery", type=float, default=100.0, help="시작 잔량(%%)")
     parser.add_argument("--timeout", type=float, default=270.0, help="한 번의 시험에 허용할 모의 초")
     parser.add_argument("--viewer", action="store_true", help="시험 중 선택한 로봇의 구동 범위 표시")
+    parser.add_argument("--scene", help="convert_scene.py로 준비한 고정물·부품 JSON")
     args = parser.parse_args()
+    try:
+        scene = read_scene(args.scene) if args.scene else None
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     robots = ("R1", "R2") if args.robot == "both" else (args.robot,)
     success = True
     for mass in args.mass_kg:
         for robot in robots:
             try:
                 row = measure(robot, args.sector, mass, battery=args.battery,
-                              timeout=args.timeout, viewer=args.viewer)
+                              timeout=args.timeout, viewer=args.viewer, scene=scene)
             except ValueError as error:
                 parser.error(str(error))
             print(json.dumps(row, ensure_ascii=False, allow_nan=False), flush=True)

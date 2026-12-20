@@ -2,18 +2,26 @@
 
 import math
 import re
-from collections import Counter
 import xml.etree.ElementTree as ET
+from collections import Counter
 
 import cv2
 import mujoco
 import numpy as np
 from aisle_layout import AISLE_Y, warehouse_racks
 from build_scene import WORLD_XML, _wheels, load_upper_body
+from fleet_cargo import (
+    BUILTIN_MARKERS,
+    cage_plan,
+    cart_label,
+    item_codes,
+    packing_version,
+)
+from fleet_cargo import PRODUCTS as CATALOG
 from l_cart import CART_OFFSETS, DOCK, ROBOT_PIN_X, STATIONS, add_cart
-from fleet_cargo import PRODUCTS as CATALOG, cage_plan, packing_version, item_codes, BUILTIN_MARKERS, cart_label
 from pallet_order import add_grip
-from roll_handling import add_chocks, add_jaws, add_tray, add_roll
+from roll_handling import add_chocks, add_jaws, add_roll, add_tray
+from scene_assets import attach_scene
 from sector_stock import LEVEL_HEIGHTS, SECTORS
 
 HOMES = ((8.6, -3.5), (8.6, 3.5))
@@ -227,7 +235,7 @@ def packed_poses(units, catalog=CATALOG):
 
 
 def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, cart_station=None,
-                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0):
+                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0, scene=None):
     if cart_destination not in CART_OFFSETS:
         raise ValueError("롤테이너 목적지는 A 또는 B여야 합니다.")
     levels = [h for h in LEVEL_HEIGHTS if h + TAG_ABOVE_DECK + 0.131 <= rack_height]
@@ -432,4 +440,6 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
             continue
         for i in (1, 2):
             add_grip(s, name, f"R{i}_tool_face", f"R{i}_{name}_grip")
+    if scene is not None:
+        attach_scene(s, scene)
     return s.compile()

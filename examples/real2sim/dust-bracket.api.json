@@ -1,0 +1,44 @@
+{
+  "1": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "dust-research-v1-2b_bf16.safetensors",
+      "type": "stable_diffusion",
+      "device": "default"
+    }
+  },
+  "2": {
+    "class_type": "DustGenerateText",
+    "inputs": {
+      "clip": ["1", 0],
+      "text": "One machined aluminum mounting plate for a small vacuum gripper. Flat rectangular plate 80 mm along X, 40 mm along Y, 6 mm thick along Z. Rounded corners, four through holes of diameter 4 mm at X = +/-32 mm and Y = +/-12 mm. No screws or other objects.",
+      "largest_dimension": 80,
+      "form": "flat",
+      "joints": false,
+      "max_tokens": 8192,
+      "temperature": 0.0,
+      "seed": 0
+    }
+  },
+  "3": {
+    "class_type": "DustSand3DExecute",
+    "inputs": {
+      "program": ["2", 0],
+      "form": "auto",
+      "joints": false,
+      "export": "materials",
+      "strict_booleans": false,
+      "fail_on_error": true,
+      "timeout_s": 240,
+      "memory_mb": 6144
+    }
+  },
+  "4": {
+    "class_type": "SaveGLB",
+    "inputs": {"mesh": ["3", 0], "filename_prefix": "3d/pick_boom_plate"}
+  },
+  "5": {
+    "class_type": "PreviewAny",
+    "inputs": {"source": ["2", 0]}
+  }
+}

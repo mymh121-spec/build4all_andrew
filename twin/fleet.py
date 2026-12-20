@@ -8,16 +8,22 @@ from datetime import datetime, timezone
 import mujoco
 import numpy as np
 from build_scene import LIFT_TRAVEL, TRACK_Y, WHEEL_R, WHEEL_X
-from fleet_battery import LOW_PERCENT, RESUME_PERCENT, Battery
-from fleet_reach import draw_reach
 from cargo_model import projected_offsets
-from fleet_cargo import (PRODUCTS as CATALOG, cage_plan, next_pick, packing_version, item_codes,
-                         cart_label, payload_kg, check_load_limit)
-from roll_handling import inside_tray, roll_pose, roll_supported
+from fleet_battery import LOW_PERCENT, RESUME_PERCENT, Battery
+from fleet_cargo import PRODUCTS as CATALOG
+from fleet_cargo import (
+    cage_plan,
+    cart_label,
+    check_load_limit,
+    item_codes,
+    next_pick,
+    packing_version,
+    payload_kg,
+)
+from fleet_reach import draw_reach
 from fleet_scene import (
     CAM_X,
     CHARGERS,
-    CartQRReader,
     CROSS,
     GATE,
     HOMES,
@@ -25,6 +31,7 @@ from fleet_scene import (
     LEVEL_HEIGHTS,
     MAST_TRAVEL,
     REACH_TRAVEL,
+    CartQRReader,
     Reader,
     sector_xy,
     slot_xy,
@@ -33,6 +40,8 @@ from fleet_scene import (
 from l_cart import CART_OFFSETS, CartTransfer
 from packing import packed_load_fits
 from pallet_order import DECK
+from roll_handling import inside_tray, roll_pose, roll_supported
+from scene_assets import FIXTURE
 from sector_stock import SECTORS
 from simulation import above_load_limit, check_state, step_budget, supported_kg
 from tray_transfer import normal_force
@@ -223,8 +232,8 @@ class Carrier:
 
     def power_phase(self, phase):
         self.phase, self.held = phase, 0.0
-        self.log(dict(robot=self.name, t_s=round(self.d.time, 2), phase=phase,
-                      battery_pct=round(self.battery.percent, 2), sku=None, unit=None))
+        self.log({"robot": self.name, "t_s": round(self.d.time, 2), "phase": phase,
+                  "battery_pct": round(self.battery.percent, 2), "sku": None, "unit": None})
 
     def docked(self):
         return (math.dist(self.base.xpos[:2], self.charger) <= 0.05
@@ -588,6 +597,10 @@ def run(
     misplacements = []
     concurrent = 0.0
     collisions = 0
+    fixture_ids = [g for g in range(m.ngeom) if m.geom(g).name.startswith(FIXTURE)]
+    fixture_mask = np.zeros(m.ngeom, dtype=bool)
+    fixture_mask[fixture_ids] = True
+    fixture_contact = None
     remaining = step_budget(timeout, m.opt.timestep)
     reader = reader or Reader()
     item_reader = Reader(ITEM_MARKERS, item_codes(catalog))
@@ -647,6 +660,8 @@ def run(
             "cart": cart.report(),
             "destination": destination,
         }
+        if fixture_contact:
+            report["fixture_contact"] = fixture_contact
         if failed_robot:
             report["failed_robot"] = failed_robot.name
             if reason == "jaw_contact_missing":
@@ -662,24 +677,36 @@ def run(
                     "angular_speed_rad_s": round(float(np.linalg.norm(speed[3:])), 3),
                 }
             if reason in ("cart_qr_unreadable", "cart_destination_mismatch", "cart_brake_unsecured") and failed_robot.unit:
-                report["refused_load"] = dict(unit=failed_robot.unit["id"], expected=failed_robot.cart_id,
-                                              scanned=failed_robot.scanned_cart,
-                                              grip_engaged=failed_robot.holding())
+                report["refused_load"] = {"unit": failed_robot.unit["id"], "expected": failed_robot.cart_id,
+                                          "scanned": failed_robot.scanned_cart,
+                                          "grip_engaged": failed_robot.holding()}
         return report, list(verified.values())
 
-    def robot_contacts():
+    def contact_failure():
+        nonlocal collisions, fixture_contact
         pairs = d.contact.geom
-        return int(np.count_nonzero(owners[pairs[:, 0]] * owners[pairs[:, 1]] == 2))
+        collisions += int(np.count_nonzero(owners[pairs[:, 0]] * owners[pairs[:, 1]] == 2))
+        if collisions:
+            return "robot_contact"
+        if fixture_ids:
+            hit = np.flatnonzero(fixture_mask[pairs])
+            if hit.size:
+                row, col = divmod(int(hit[0]), 2)
+                obstacle = pairs[row, col]
+                body = m.geom_bodyid[pairs[row, 1 - col]]
+                fixture_contact = {"object": m.geom(obstacle).name.removeprefix(FIXTURE),
+                                   "body": m.body(body).name, "root": m.body(m.body_rootid[body]).name}
+                return "fixture_contact"
+        return None
 
     def brake():
-        nonlocal min_distance, collisions
+        nonlocal min_distance
         for c in carriers:
             d.ctrl[c.wheels[0]] = d.ctrl[c.wheels[1]] = 0
         steady = 0
         for _ in range(min(remaining, step_budget(1.5, m.opt.timestep))):
-            collisions += robot_contacts()
-            if collisions:
-                return result("robot_contact")
+            if failure := contact_failure():
+                return result(failure)
             mujoco.mj_step(m, d)
             mujoco.mj_forward(m, d)
             min_distance = min(
@@ -692,11 +719,12 @@ def run(
             )
             if steady * m.opt.timestep >= 0.20:
                 break
-        collisions += robot_contacts()
-        report, partial = result("robot_contact" if collisions else "separation_stop")
+        report, partial = result(contact_failure() or "separation_stop")
         report["stopped"] = steady * m.opt.timestep >= 0.20
         return report, partial
 
+    if fixture_ids and (failure := contact_failure()):
+        return result(failure)
     if not cart.secured() or d.eq_active[cart.hitch]:
         return result("cart_brake_unsecured")
     if not cart.locked():
@@ -821,10 +849,11 @@ def run(
                     owners[cargo_geoms[g]] = int(d.eq_active[cart.hitch])
             for _ in range(steps):
                 mujoco.mj_step(m, d)
-                collisions += robot_contacts()
-                if collisions:
-                    return result("robot_contact")
+                if failure := contact_failure():
+                    return result(failure)
             mujoco.mj_forward(m, d)
+            if fixture_ids and (failure := contact_failure()):
+                return result(failure)
             if trays:
                 active = {c.g for c in carriers if c.unit and (c.holding() or c.receipt or c.phase == "release")}
                 active.update(g for g, _, _ in placements.values())

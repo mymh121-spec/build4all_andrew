@@ -14,6 +14,15 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 
 [두 로봇 라벨 판독 실습](docs/dispatch-lab.html)에서 잘못 놓인 물건과 읽을 수 없는 라벨을 비교할 수 있다. [사진 상자 SKU 등록과 여러 카트 분할](docs/FLEET.md#사진으로-만든-상자-출고하기)은 사진 도구, 출고 주문표, SQLite와 연결된다.
 
+## 복원한 공간에서 로봇 두 대 비교하기
+
+[AHa-3D·Dust 변환과 적재 평가](docs/REAL2SIM.md)에서 Blender 장면의 벽을 추가하고 GLB 부품을 로봇에 장착할 수 있다. AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다. 아래 예제는 별도 모델 없이 R1의 진로를 막고 R2와 비교한다. 준비는 다음 절을 따른다.
+
+```powershell
+python.exe twin/scene_preview.py examples/real2sim/blocked.json --output real2sim-local/sample-view
+python.exe twin/robot_benchmark.py --scene examples/real2sim/blocked.json --timeout 150 --output real2sim-local/sample-results
+```
+
 ## 준비
 
 저장소 루트에서 실행한다. Windows에서 파이썬 3.10.8과 MuJoCo 3.17.0으로 검증했다.
