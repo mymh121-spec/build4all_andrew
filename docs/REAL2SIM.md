@@ -15,7 +15,34 @@
 
 ## 1. 바로 실행하기
 
-[기본 설치](../README.md#준비)를 마친 뒤 저장소 루트에서 실행한다. [작은 예제](../examples/real2sim/blocked.json)는 직접 만든 벽과 직육면체 장착판이다. Blender나 모델 다운로드 없이 동작한다.
+[기본 설치](../README.md#준비)를 마친 뒤 저장소 루트에서 실행한다. 예제는 Blender나 추가 모델이 필요 없다. 기본 창고는 그대로 두고 `--scene`으로 선택한 물체만 추가한다.
+
+### 창고 통로 예제
+
+![R1의 대기 위치와 랙 사이에 임시로 놓인 팔레트와 상자 세 개](media/staged-pallet.png)
+
+```powershell
+python.exe twin/scene_preview.py examples/real2sim/staged-pallet.json --output real2sim-local/pallet-view
+python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/conveyor.json --avoid-fixtures
+python.exe twin/robot_benchmark.py --scene examples/real2sim/staged-pallet.json --scene examples/real2sim/parked-equipment.json --avoid-fixtures --timeout 195
+```
+
+아래는 선반 `1-R-2-3` 첫 칸, 상자 0.300kg, 배터리 100%에서 로봇별로 따로 실행한 결과다. 시간은 시뮬레이션 시작부터 적재 확인 또는 정지까지 측정했다.
+
+| 장면 | 주행 판단 | 결과 |
+|---|---|---|
+| [통로 옆 랙과 하단 적재물](../examples/real2sim/rack-aisle.json) | R1이 랙 옆 통로를 따라 직진 | 110.93초에 적재 |
+| [고가 컨베이어](../examples/real2sim/conveyor.json) | 벨트 하단 1.40m와 양쪽 지지대 간격을 확인하고 R1 직진 | 110.93초에 적재 |
+| [임시 적치 팔레트](../examples/real2sim/staged-pallet.json) | R1이 팔레트와 상자 세 개를 우회 | 122.79초에 적재 |
+| [주차된 지게차와 운반 카트](../examples/real2sim/parked-equipment.json) | R1은 지게차 포크와 차체 때문에 경로 없음, R2는 카트 우회 | R1은 4.24초에 접촉 전 정지, R2는 130.11초에 적재 |
+
+장비와 적치물은 이 시험에서 고정돼 있다. 지게차의 움직임이나 운전자의 행동은 모사하지 않는다. 랙은 파란색, 가로 보는 주황색, 팔레트와 화물은 갈색 계열이다. 장면 이름의 `rack/`, `beam/`, `conveyor/`, `pallet/`, `cargo/`, `forklift/`, `cart/` 접두어가 표시 색상을 정한다.
+
+`--avoid-fixtures`를 켜면 대기 위치와 교차로 사이에서 출발·복귀할 때 각각 로봇 형상의 최상단을 계산한다. 장착 부품과 승강축의 남은 이동량을 반영하고 위쪽으로 0.10m를 더 확보한다. 이 높이에 걸리는 물체를 수평면에 투영해 경로를 찾는다. `transits`에서 높이, 여유, 직선 경로를 막은 물체와 직진·우회·경로 없음 판정을 확인한다. 이 여유는 실습용 설정이다.
+
+### 고정물 접촉과 장착판 비교
+
+[접촉 대조군](../examples/real2sim/blocked.json)은 벽과 직육면체 장착판으로 구성된다.
 
 ```powershell
 python.exe twin/scene_preview.py examples/real2sim/blocked.json --output real2sim-local/sample-view
@@ -52,7 +79,7 @@ $env:PYTHONUTF8 = '1'
 
 1. `--object`에 고정할 메시 이름을 하나씩 지정한다. 여러 물체를 쓸 때 옵션을 반복한다. 기존 바닥과 선반이 중복되지 않도록 선택한다.
 2. Blender 장면의 길이 단위와 부모 변환, 모디파이어를 반영한다. `--anchor-m`은 원본의 기준점, `--place-m`은 그 점을 놓을 창고 좌표다. 기준점을 중심으로 Z축을 따라 `--yaw-deg`만큼 회전한다. 촬영 축척은 아는 길이와 먼저 대조한다.
-3. 기본 변환은 메시마다 수직 상자 하나를 만든다. 문틀처럼 가운데가 비어 있으면 `--object doorway --split doorway`처럼 같은 이름을 한 번 더 지정한다. 긴 수평 축과 높이를 기준으로 삼각형의 투영 구간을 합친다. 문틀 예제는 양쪽 기둥과 윗부분의 상자 세 개로 나뉜다. 높이 경계는 최대 65개, 전체 고정물은 최대 256개다. 두께가 1mm 미만인 평면은 미리 두께를 준다. 깊이 전체를 사용하므로 경사면이나 곡면, 깊이 방향의 구멍은 크게 잡힐 수 있다. 미리보기로 확인한다.
+3. 기본 변환은 메시마다 수직 상자 하나를 만든다. 랙 하나에 기둥과 가로 보가 함께 들어 있으면 `--object pallet_rack --split pallet_rack`처럼 실제 메시 이름을 두 옵션에 지정한다. 높이별로 가로와 깊이 양쪽의 투영 구간을 분리해 앞뒤 기둥 사이의 빈 공간을 보존한다. 높이 경계는 최대 65개, 전체 고정물은 최대 256개다. 두께가 1mm 미만인 평면에는 미리 두께를 준다. 경사면이나 곡면, 두 방향 모두 투영이 겹치는 구조는 크게 잡힐 수 있으므로 미리보기로 확인한다.
 4. 고정물과 접촉하면 시험을 종료한다. `fixture_contact.object`는 원본 이름 또는 분할 번호가 붙은 이름이고 `body`와 `root`는 접촉한 부품과 상위 물체다. `--avoid-fixtures`를 붙이면 대기 위치와 교차로 사이의 [외곽 우회 경로](NAVIGATION.md)를 찾는다.
 
 ### Dust로 만드는 장착판

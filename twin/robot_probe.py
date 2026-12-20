@@ -62,6 +62,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         carrier = carriers[index]
         result["realignments"] = carrier.realignments
         result["detours"] = carrier.detours
+        result["transits"] = carrier.transits
         if carrier.phase == "withdraw" and carrier.receipt:
             offset = np.linalg.norm(state.geom_xpos[carrier.g, :2] - carrier.target)
             result.update(result="placed", phase=carrier.phase, offset_mm=round(float(offset) * 1000, 2),
@@ -86,6 +87,7 @@ def measure(robot, sector, mass_kg, *, battery=100.0, timeout=270.0, viewer=Fals
         else:
             result.update(result=final["result"], phase=final["states"][robot], battery=final["batteries"][robot])
             result["detours"] = final["detours"].get(robot, [])
+            result["transits"] = final["transits"].get(robot, [])
             result["motion"] = final.get("motion", {}).get(robot)
             if "fixture_contact" in final:
                 result["fixture_contact"] = final["fixture_contact"]

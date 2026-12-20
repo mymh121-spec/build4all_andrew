@@ -10,6 +10,7 @@ from drive_model import DT, Drive
 
 GRID = .25
 MARGIN = .85
+HEADROOM = .10
 SPEED = .60
 TURN = 1.6
 CONTROLLERS = ("pid", "pursuit", "mpc")
@@ -22,6 +23,7 @@ class Wall:
     hx: float
     hy: float
     yaw: float = 0.
+    name: str = ""
 
     def local(self, p):
         dx, dy = p[0] - self.x, p[1] - self.y
@@ -43,13 +45,25 @@ class Wall:
         return True
 
 
+def transit_height(model, data, robot, travel):
+    """Highest world-space corner of any attached shape, including visual fittings."""
+    ids = np.flatnonzero(model.body_rootid[model.geom_bodyid] == model.body(robot + "_base").id)
+    bounds = model.geom_aabb[ids]
+    vertical = data.geom_xmat[ids, 6:9]
+    top = data.geom_xpos[ids, 2] + np.sum(
+        vertical * bounds[:, :3] + np.abs(vertical) * bounds[:, 3:], axis=1)
+    # A route may be requested just before the lift has reached travel position.
+    rise = max(0., *(travel - data.joint(robot + "_" + axis).qpos[0] for axis in ("lift", "mast")))
+    return float(np.max(top) + rise)
+
+
 def scene_walls(scene, height=2.):
     walls = []
     for fixture in scene.get("fixtures", []):
         x, y, z = fixture["center_m"]
         w, d, h = fixture["size_m"]
-        if z - h/2 < height and z + h/2 >= 0:
-            walls.append(Wall(x, y, w/2, d/2, math.radians(fixture["yaw_deg"])))
+        if z - h/2 <= height and z + h/2 >= 0:
+            walls.append(Wall(x, y, w/2, d/2, math.radians(fixture["yaw_deg"]), fixture["name"]))
     return walls
 
 

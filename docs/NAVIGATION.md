@@ -37,26 +37,26 @@ python.exe twin/robot_probe.py --robot R2 --sector 1-R-2-3 --mass-kg 1.5 --timeo
 
 ## 2차 · 장면과 평가
 
-[Blender 변환기](REAL2SIM.md)의 `--split`은 복원한 문틀을 높이별로 나눈다. 부품 외형의 간격은 `part_clearance`에서 읽는다. 벤치마크는 시작부터 물체가 겹친 장면을 무효로 분리하고 실제 주행 중 충돌은 0점으로 남긴다. 실행별 입력 장면의 해시와 보고서를 함께 보관한다.
+[Blender 변환기](REAL2SIM.md)의 `--split`은 복원한 랙에서 앞뒤 기둥과 가로 보를 높이별로 분리한다. 부품 외형의 간격은 `part_clearance`에서 읽는다. 벤치마크는 시작부터 물체가 겹친 장면을 무효로 분리하고 실제 주행 중 충돌은 0점으로 남긴다. 실행별 입력 장면의 해시와 보고서를 함께 보관한다.
 
 ## 3차 · 창고의 우회와 교차로 재계획
 
 ```powershell
-python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/blocked.json --timeout 8
-python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/blocked.json --avoid-fixtures
+python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/conveyor.json --avoid-fixtures
+python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/staged-pallet.json --avoid-fixtures
 ```
 
-첫 명령은 접촉으로 종료 코드 1을 반환하는 대조군이다. 두 번째 명령은 같은 벽을 남겨 둔 채 R1이 바깥쪽으로 돌아간다. 0.300kg 상자를 107.77초에 적재했고 오차는 15.06mm였다. 부품과 상자의 최소 관측 간격은 14.53mm였다.
+첫 명령에서는 R1이 고가 컨베이어 아래로 지나간다. 두 번째 명령에서는 임시 적치된 팔레트를 돌아간다. `transits`의 `height_m`과 `blocked_by`에 주행 높이와 직선 경로를 가로막은 물체 이름이 남는다. [랙과 주차 장비를 포함한 장면별 결과](REAL2SIM.md#창고-통로-예제)를 함께 확인할 수 있다.
 
 `robot_benchmark.py`와 `run_warehouse.py --stock-db … --pick-orders …`에도 `--scene`과 `--avoid-fixtures`를 함께 쓸 수 있다. 다음은 카트 반입부터 출고장 이송과 복귀까지 확인하는 단일 주문이다.
 
 ```powershell
 python.exe twin/sector_stock.py --db detour.sqlite3 init --demo
-python.exe twin/run_warehouse.py --stock-db detour.sqlite3 --pick-orders examples/real2sim/one-order.json --ship-date 2027-03-03 --scene examples/real2sim/blocked.json --avoid-fixtures --timeout 330
+python.exe twin/run_warehouse.py --stock-db detour.sqlite3 --pick-orders examples/real2sim/one-order.json --ship-date 2027-03-03 --scene examples/real2sim/staged-pallet.json --avoid-fixtures --timeout 330
 python.exe twin/sector_stock.py --db detour.sqlite3 attempts
 ```
 
-기본 재고의 PARTS 1개를 출고했다. 출발과 복귀 시 각각 우회한 좌표가 `detours`에 남았다. 264.42초에 두 로봇이 대기 상태로 돌아왔고, 출고장에 카트가 제동·잠금된 상태로 남았다.
+기본 재고의 PARTS 1개를 312.13초에 출고했다. 출발과 복귀 시 각각 우회한 좌표가 `detours`에 남았다. 로봇 간 접촉은 0건이었고 최종 적재 오차는 10.97mm였다. 주문을 다시 실행했을 때 `already_dispatched`를 반환했고 출고 기록과 운행 시도는 각각 1건이었다.
 
 **적용 구간**  창고는 기존 통로 예약을 유지한다. 두 로봇의 대기 위치와 동쪽 교차로 사이에서만 추가 고정물을 피한다. 0.25m 격자에서 회전된 고정물 경계를 각 방향으로 0.85m 확장하고 A*로 찾은 경로의 직선 구간을 검사한다. 복귀 마지막에는 견인을 위해 차체 방향을 맞춘다. 경로가 없으면 `no_route`로 중단한다. 선반 안쪽, 도킹, 견인 경로는 기존 경로를 따르며 고정물과 접촉하면 중단한다.
 

@@ -9,6 +9,16 @@ import numpy as np
 FORMAT = "warehouse-scene-v1"
 MOUNTS = ("R1_pick_boom", "R2_pick_boom", "roll_cage", *(f"rack_{i}" for i in range(5)))
 FIXTURE = "aha/"
+# Optional name prefixes distinguish stored stock from infrastructure in previews.
+FIXTURE_COLORS = {
+    "rack": [.12, .34, .56, 1],
+    "beam": [.96, .49, .08, 1],
+    "conveyor": [.29, .38, .43, 1],
+    "pallet": [.66, .46, .24, 1],
+    "cargo": [.82, .61, .36, 1],
+    "forklift": [.97, .65, .08, 1],
+    "cart": [.24, .56, .64, 1],
+}
 MAX_VERTICES = 100_000
 MAX_TRIANGLES = 200_000
 
@@ -80,10 +90,11 @@ def attach_scene(spec, scene):
     validate(scene)
     for b in scene.get("fixtures", []):
         a = math.radians(b["yaw_deg"]) / 2
+        color = FIXTURE_COLORS.get(b["name"].partition("/")[0], [.68, .32, .17, 1])
         spec.worldbody.add_geom(
             name=FIXTURE + b["name"], type=mujoco.mjtGeom.mjGEOM_BOX,
             pos=b["center_m"], size=np.array(b["size_m"]) / 2,
-            quat=[math.cos(a), 0, 0, math.sin(a)], rgba=[.68, .32, .17, 1],
+            quat=[math.cos(a), 0, 0, math.sin(a)], rgba=color,
         )
     if part := scene.get("part"):
         spec.add_mesh(name="dust_part", uservert=np.ravel(part["vertices_m"]),

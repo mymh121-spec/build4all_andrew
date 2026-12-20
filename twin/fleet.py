@@ -38,8 +38,8 @@ from fleet_scene import (
     tag_x,
 )
 from l_cart import CART_OFFSETS, CartTransfer
+from navigation import HEADROOM, MARGIN, scene_walls, transit_height
 from navigation import plan as plan_transit
-from navigation import scene_walls
 from packing import packed_load_fits
 from pallet_order import DECK
 from part_clearance import PartClearance
@@ -164,7 +164,8 @@ class Carrier:
         self.recovering = False
         self.realignments = 0
         self.placement_adjustments = []
-        self.walls = []
+        self.avoid_scene = None
+        self.transits = []
         self.detours = []
         self.route = None
 
@@ -278,18 +279,20 @@ class Carrier:
         )
         return drive, turn, ready
 
-    def recover_alignment(self, point, axis):
+    def recover_alignment(self, point, axis, *, corner=False):
         """Turn to the waypoint, close the residual gap, then align the chassis."""
         delta = point - self.base.xpos[:2]
         distance = math.hypot(*delta)
         yaw = math.atan2(self.base.xmat[3], self.base.xmat[0])
         # Once lateral error is small, straighten while closing the longitudinal gap.
         yaw_error = math.remainder(axis - yaw, math.tau)
-        if distance < .035 and abs(yaw_error) < (.035 if axis == 0 else .09):
+        fine_turn = corner or axis != 0
+        if distance < .035 and abs(yaw_error) < (.09 if fine_turn else .035):
             settled = math.hypot(*self.vel[:2]) < .022 and abs(self.gyro[2]) < .05
             # Stop the straight approach before rotating to face the pallet.
-            # For the final turn use a proportional correction without a minimum pulse.
-            deadband = .035 if axis == 0 else .017
+            # Use proportional steering at detour corners and when facing the pallet.
+            # A minimum steering pulse can keep the gyro above the stop threshold.
+            deadband = .017 if fine_turn else .035
             turn = 0. if abs(yaw_error) < deadband else 3.4 * yaw_error
             return 0., turn, settled and abs(yaw_error) < .035
         side = delta[1] * math.cos(axis) - delta[0] * math.sin(axis)
@@ -306,22 +309,30 @@ class Carrier:
     def home_transit(self, goal):
         """Keep the detour inside this robot's outside apron under the east lock."""
         if self.route is None:
+            height = transit_height(self.m, self.d, self.name, LIFT_TRAVEL)
+            walls = scene_walls(self.avoid_scene, height + HEADROOM)
+            start = self.base.xpos[:2]
             south = self.home[1] < 0
             bounds = (5.8, -5.8, 9.6, -3.) if south else (5.8, 3., 9.6, 5.8)
-            self.route = plan_transit(self.base.xpos[:2], goal, self.walls, bounds)
+            self.route = plan_transit(start, goal, walls, bounds)
             if len(self.route) > 2 and self.phase == "return_home":
                 # Finish with a straight reverse into the original parking pose.
                 # The subsequent cart tow starts along the horizontal axis.
                 staging = (goal[0] + .85, goal[1])
-                first = plan_transit(self.base.xpos[:2], staging, self.walls, bounds)
-                last = plan_transit(staging, goal, self.walls, bounds)
+                first = plan_transit(start, staging, walls, bounds)
+                last = plan_transit(staging, goal, walls, bounds)
                 if first:
                     elbow = (staging[0], first[-2][1])
                     if (math.dist(elbow, first[-2]) > .5 and math.dist(elbow, staging) > .5
-                            and len(plan_transit(first[-2], elbow, self.walls, bounds)) == 2
-                            and len(plan_transit(elbow, staging, self.walls, bounds)) == 2):
+                            and len(plan_transit(first[-2], elbow, walls, bounds)) == 2
+                            and len(plan_transit(elbow, staging, walls, bounds)) == 2):
                         first.insert(-1, elbow)
                 self.route = [*first, goal] if first and len(last) == 2 else []
+            self.transits.append({
+                "phase": self.phase, "height_m": round(height, 4), "headroom_m": HEADROOM,
+                "blocked_by": [w.name for w in walls if w.blocks(start, goal, MARGIN)],
+                "decision": "no_route" if not self.route else "direct" if len(self.route) == 2 else "detour",
+            })
             if len(self.route) != 2:
                 self.detours.append({"phase": self.phase, "path_m": self.route, "t_s": round(self.d.time, 2)})
             self.leg = 1
@@ -337,7 +348,7 @@ class Carrier:
         axis = math.pi / 2 if abs(q[1] - p[1]) > abs(q[0] - p[0]) else 0.
         v, w, ready = self.navigate(q, axis, tolerance=.035)
         if elapsed > 10 and not ready:
-            v, w, ready = self.recover_alignment(q, axis)
+            v, w, ready = self.recover_alignment(q, axis, corner=True)
         if ready and self.leg < len(self.route)-1:
             self.leg += 1
             self.leg_time = self.d.time
@@ -480,7 +491,7 @@ class Carrier:
             tol = 0.016 if phase == "dock_pallet" else 0.035
             if self.height[0] > 0.23:
                 drive, turn, ready = self.navigate(point, axis, at, tol)
-                if self.walls and phase in ("leave_home", "return_home"):
+                if self.avoid_scene and phase in ("leave_home", "return_home"):
                     command = self.home_transit(point)
                     if isinstance(command, str):
                         return command
@@ -677,7 +688,7 @@ def run(
     dock = carriers[0].dock
     if avoid_scene:
         for c in carriers:
-            c.walls = scene_walls(avoid_scene, height=2.5)
+            c.avoid_scene = avoid_scene
     roots = m.body_rootid[m.geom_bodyid]
     owners = np.zeros(m.ngeom, dtype=int)
     for i, c in enumerate(carriers, 1):
@@ -763,6 +774,7 @@ def run(
             "robot_contacts": collisions,
             "realignments": {c.name: c.realignments for c in carriers},
             "detours": {c.name: c.detours for c in carriers if c.detours},
+            "transits": {c.name: c.transits for c in carriers if c.transits},
             "placement_adjustments": [a for c in carriers for a in c.placement_adjustments],
             "min_center_distance_m": round(min_distance, 3),
             "both_moving_s": round(concurrent, 2),

@@ -117,6 +117,17 @@ def markdown(report):
                  r.get("offset_mm"), r["battery"]["used_pct"], r.get("fixture_contact", {}).get("object"),
                  r.get("fixture_contact", {}).get("root"), r.get("excluded"), round(min(gaps), 3) if gaps else None]
         lines.append("| " + " | ".join(map(cell, cells)) + " |")
+    if any(row.get("transits") for row in report["trials"]):
+        lines += ["", "## 대기 위치와 교차로 사이 주행", "",
+                  "| 장면 | 로봇 | 선반 | kg | 회차 | 주행 높이(m) | 상부 여유(m) | 선택 | 직선 경로를 막은 물체 |",
+                  "|---|---|---|---:|---:|---:|---:|---|---|"]
+        labels = {"direct": "직진", "detour": "우회", "no_route": "경로 없음"}
+        for row in report["trials"]:
+            for move in row.get("transits", []):
+                cells = [row["scene"], row["robot"], row["sector"], row["mass_kg"], row["trial"],
+                         move["height_m"], move["headroom_m"], labels[move["decision"]],
+                         ", ".join(move["blocked_by"]) or None]
+                lines.append("| " + " | ".join(map(cell, cells)) + " |")
     return "\n".join(lines) + "\n"
 
 

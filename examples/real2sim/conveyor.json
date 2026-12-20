@@ -1,0 +1,10 @@
+{
+  "format": "warehouse-scene-v1",
+  "fixtures": [
+    {"name": "conveyor/belt","center_m": [7.35,-3.5,1.5],"size_m": [0.7,2.4,0.2],"yaw_deg": 0},
+    {"name": "conveyor/north-front","center_m": [7.1,-2.4,0.7],"size_m": [0.1,0.1,1.4],"yaw_deg": 0},
+    {"name": "conveyor/north-back","center_m": [7.6,-2.4,0.7],"size_m": [0.1,0.1,1.4],"yaw_deg": 0},
+    {"name": "conveyor/south-front","center_m": [7.1,-4.6,0.7],"size_m": [0.1,0.1,1.4],"yaw_deg": 0},
+    {"name": "conveyor/south-back","center_m": [7.6,-4.6,0.7],"size_m": [0.1,0.1,1.4],"yaw_deg": 0}
+  ]
+}

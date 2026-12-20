@@ -1,0 +1,9 @@
+{
+  "format": "warehouse-scene-v1",
+  "fixtures": [
+    {"name": "pallet/base","center_m": [7.35,-3.5,0.07],"size_m": [1,0.6,0.14],"yaw_deg": 90},
+    {"name": "cargo/left","center_m": [7.35,-3.74,0.44],"size_m": [0.56,0.46,0.6],"yaw_deg": 0},
+    {"name": "cargo/right","center_m": [7.35,-3.26,0.44],"size_m": [0.56,0.46,0.6],"yaw_deg": 0},
+    {"name": "cargo/top","center_m": [7.35,-3.5,0.94],"size_m": [0.54,0.8,0.4],"yaw_deg": 0}
+  ]
+}

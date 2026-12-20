@@ -1,0 +1,13 @@
+{
+  "format": "warehouse-scene-v1",
+  "fixtures": [
+    {"name": "forklift/body","center_m": [7.35,-5.18,0.58],"size_m": [1.05,1.68,1.16],"yaw_deg": 0},
+    {"name": "forklift/driver-guard","center_m": [7.35,-5.35,1.56],"size_m": [0.86,0.98,0.8],"yaw_deg": 0},
+    {"name": "forklift/mast","center_m": [7.35,-4.24,1.05],"size_m": [0.82,0.16,2.1],"yaw_deg": 0},
+    {"name": "forklift/left-fork","center_m": [7.12,-3.61,0.055],"size_m": [0.12,1.12,0.06],"yaw_deg": 0},
+    {"name": "forklift/right-fork","center_m": [7.58,-3.61,0.055],"size_m": [0.12,1.12,0.06],"yaw_deg": 0},
+    {"name": "cart/deck","center_m": [7.35,3.5,0.13],"size_m": [0.5,0.8,0.1],"yaw_deg": 0},
+    {"name": "cart/basket","center_m": [7.35,3.5,0.68],"size_m": [0.5,0.8,1],"yaw_deg": 0},
+    {"name": "cargo/carton","center_m": [7.35,3.48,1.33],"size_m": [0.42,0.58,0.3],"yaw_deg": 0}
+  ]
+}

@@ -40,6 +40,16 @@ class RecoveryTest(unittest.TestCase):
         stub.gyro[2] = .15
         self.assertFalse(Carrier.recover_alignment(stub, (0, 0), 0)[2])
 
+    def test_corner_settles_without_the_minimum_steering_pulse(self):
+        angle = -.03636
+        stub = SimpleNamespace(base=SimpleNamespace(xpos=np.array([6.24652, -5.02, 0.]),
+                                                    xmat=[math.cos(angle), 0., 0., math.sin(angle)]),
+                               vel=np.zeros(3), gyro=np.array([0., 0., .17871]))
+        speed, turn, ready = Carrier.recover_alignment(stub, (6.25, -5.), 0, corner=True)
+        self.assertFalse(ready)
+        self.assertEqual(speed, 0.)
+        self.assertTrue(0 < turn < .32)
+
     def test_attempts_do_not_claim_stock_or_hide_load_limits(self):
         with closing(sqlite3.connect(":memory:")) as db, tempfile.TemporaryDirectory() as tmp:
             db.row_factory = sqlite3.Row

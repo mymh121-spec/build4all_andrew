@@ -16,11 +16,11 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 
 ## 복원한 공간에서 로봇 두 대 비교하기
 
-[AHa-3D·Dust 변환과 적재 평가](docs/REAL2SIM.md)에서 Blender 장면의 벽을 추가하고 GLB 부품을 로봇에 장착할 수 있다. AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다. 아래 예제는 [실행 환경을 준비](#준비)한 뒤 R1의 진로를 막고 R2와 비교한다.
+[실행 환경을 준비](#준비)한 뒤 창고 통로에 임시로 놓인 팔레트를 두 로봇이 어떻게 피하는지 비교한다. [랙, 컨베이어, 주차된 지게차와 운반 카트 예제](docs/REAL2SIM.md#창고-통로-예제)도 있다. AHa-3D 복원 결과와 Dust 부품을 가져올 수 있으며 AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다.
 
 ```powershell
-python.exe twin/scene_preview.py examples/real2sim/blocked.json --output real2sim-local/sample-view
-python.exe twin/robot_benchmark.py --scene examples/real2sim/blocked.json --timeout 150 --output real2sim-local/sample-results
+python.exe twin/scene_preview.py examples/real2sim/staged-pallet.json --output real2sim-local/sample-view
+python.exe twin/robot_benchmark.py --scene examples/real2sim/staged-pallet.json --avoid-fixtures --timeout 195 --output real2sim-local/sample-results
 ```
 
 ## 장애물 우회와 주행 제어기 비교
@@ -30,7 +30,7 @@ python.exe twin/robot_benchmark.py --scene examples/real2sim/blocked.json --time
 ```powershell
 python.exe twin/drive_model.py
 python.exe twin/navigation_lab.py --model real2sim-local/drive/model.json --svg real2sim-local/routes.svg
-python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/blocked.json --avoid-fixtures
+python.exe twin/robot_probe.py --robot R1 --scene examples/real2sim/staged-pallet.json --avoid-fixtures
 ```
 
 ![세 제어기의 우회 궤적과 로봇 중심 간 거리](docs/media/navigation-comparison.svg)

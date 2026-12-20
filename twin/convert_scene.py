@@ -27,8 +27,18 @@ def fixture(name, points_m, heading, anchor_m, place_m, yaw_deg):
             "yaw_deg": round(math.degrees(heading) + yaw_deg, 6)}
 
 
+def projected_groups(low, high, indices, axis):
+    """Keep the triangles belonging to each connected span for the next axis."""
+    ordered = indices[np.argsort(low[indices, axis])]
+    if not len(ordered):
+        return
+    ends = np.maximum.accumulate(high[ordered, axis])
+    cuts = np.flatnonzero(low[ordered[1:], axis] > ends[:-1] + 1e-6) + 1
+    yield from np.split(ordered, cuts)
+
+
 def split_fixture(name, points, faces, heading, anchor, place, yaw):
-    """Split an upright wall into solid spans between successive height levels."""
+    """Preserve gaps between rack uprights along both horizontal directions."""
     axes = rotation(heading)
     local = (points @ axes).round(6)
     width = int(np.argmax(np.ptp(local[:, :2], axis=0)))
@@ -37,25 +47,19 @@ def split_fixture(name, points, faces, heading, anchor, place, yaw):
         raise ValueError(f"{name}의 높이 단면이 너무 복잡하거나 비어 있습니다. 메시를 단순화하세요.")
     triangles = local[faces]
     low, high = triangles.min(axis=1), triangles.max(axis=1)
-    bounds = local.min(axis=0), local.max(axis=0)
     boxes = []
     for z0, z1 in itertools.pairwise(levels):
         # Exclude horizontal caps. Sloping faces keep their entire horizontal
         # projection so a coarse split can overestimate but never cut off a slope.
-        active = (high[:, 2] > z0) & (low[:, 2] < z1)
-        spans = []
-        for left, right in sorted(zip(low[active, width], high[active, width])):
-            if spans and left <= spans[-1][1] + 1e-6:
-                spans[-1][1] = max(spans[-1][1], right)
-            else:
-                spans.append([left, right])
-        for left, right in spans:
-            a, b = (value.copy() for value in bounds)
-            a[width], b[width], a[2], b[2] = left, right, z0, z1
-            boxes.append(fixture(f"{name}/{len(boxes)+1}", np.array([a, b]) @ axes.T,
-                                 heading, anchor, place, yaw))
-            if len(boxes) > 256:
-                raise ValueError("분할된 충돌체가 256개를 넘습니다.")
+        active = np.flatnonzero((high[:, 2] > z0) & (low[:, 2] < z1))
+        for span in projected_groups(low, high, active, width):
+            for part in projected_groups(low, high, span, 1 - width):
+                a, b = low[part].min(axis=0), high[part].max(axis=0)
+                a[2], b[2] = z0, z1
+                boxes.append(fixture(f"{name}/{len(boxes)+1}", np.array([a, b]) @ axes.T,
+                                     heading, anchor, place, yaw))
+                if len(boxes) > 256:
+                    raise ValueError("분할된 충돌체가 256개를 넘습니다.")
     if not boxes:
         raise ValueError(f"{name}의 수직 단면을 찾을 수 없습니다.")
     return boxes
@@ -175,7 +179,7 @@ def main():
     parser.add_argument("--aha", type=Path, help=".blend 또는 scene이 있는 AHa-3D 결과 JSON")
     parser.add_argument("--list-objects", action="store_true")
     parser.add_argument("--object", dest="objects", action="append", help="고정물 메시 이름. 여러 번 지정 가능")
-    parser.add_argument("--split", action="append", default=[], help="--object 중 문틀처럼 단면을 분할할 메시 이름")
+    parser.add_argument("--split", action="append", default=[], help="--object 중 랙 기둥과 선반 등을 분할할 메시 이름")
     parser.add_argument("--anchor-m", nargs=3, type=float, default=(0, 0, 0), help="촬영 공간의 기준점")
     parser.add_argument("--place-m", nargs=3, type=float, default=(0, 0, 0), help="창고에서 기준점이 놓일 위치")
     parser.add_argument("--yaw-deg", type=float, default=0)

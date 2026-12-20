@@ -13,7 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "twin"))
 from drive_model import Drive, Response, collect, identify, read_model
-from navigation import CONTROLLERS, Tracker, Wall, plan, reserved, scene_walls
+from navigation import CONTROLLERS, HEADROOM, Tracker, Wall, plan, reserved, scene_walls
 from navigation_lab import DYNAMIC, STATIC, experiment
 from navigation_plot import comparison_svg
 from robot_probe import measure
@@ -49,10 +49,38 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(result["result"], "no_route")
         self.assertEqual(result["detours"][0]["path_m"], [])
 
+    def test_conveyor_clearance_depends_on_travel_height_and_attachment(self):
+        scene = read_scene(SAMPLE.with_name("conveyor.json"))
+        row = measure("R1", "1-R-2-3", .3, timeout=9, scene=scene, avoid=True)
+        transit = row["transits"][0]
+        self.assertEqual(transit["decision"], "direct")
+        self.assertLess(transit["height_m"] + HEADROOM, 1.4)
+        self.assertLess(row["base_xy_m"][0], 6.6)
+        self.assertNotIn("fixture_contact", row)
+        scene["part"] = read_scene(SAMPLE)["part"]
+        scene["part"].update(mounts=["R1_pick_boom"], offset_m=[0, 0, .9])
+        tall = measure("R1", "1-R-2-3", .3, timeout=5, scene=scene, avoid=True)
+        transit = tall["transits"][0]
+        self.assertGreater(transit["height_m"] + HEADROOM, 1.4)
+        self.assertIn("conveyor/belt", transit["blocked_by"])
+        self.assertNotEqual(transit["decision"], "direct")
+
+    def test_parked_equipment_blocks_one_robot_and_allows_the_other_to_detour(self):
+        scene = read_scene(SAMPLE.with_name("parked-equipment.json"))
+        stopped = measure("R1", "1-R-2-3", .3, timeout=6, scene=scene, avoid=True)
+        self.assertEqual(stopped["result"], "no_route")
+        self.assertIn("forklift/left-fork", stopped["transits"][0]["blocked_by"])
+        self.assertNotIn("fixture_contact", stopped)
+        other = measure("R2", "1-R-2-3", .3, timeout=6, scene=scene, avoid=True)
+        self.assertEqual(other["transits"][0]["decision"], "detour")
+        self.assertIn("cart/deck", other["transits"][0]["blocked_by"])
+
     @unittest.skipUnless(os.environ.get("LONG_FLEET_TESTS"), "long MuJoCo detour")
     def test_detour_reaches_pallet(self):
-        row = measure("R1", "1-R-2-3", .3, scene=read_scene(SAMPLE), avoid=True, timeout=195)
+        scene = read_scene(SAMPLE.with_name("staged-pallet.json"))
+        row = measure("R1", "1-R-2-3", .3, scene=scene, avoid=True, timeout=195)
         self.assertEqual(row["result"], "placed", row)
+        self.assertIn("pallet/base", row["transits"][0]["blocked_by"])
         self.assertGreater(len(row["detours"][0]["path_m"]), 2)
 
     def test_feedback_is_bounded(self):

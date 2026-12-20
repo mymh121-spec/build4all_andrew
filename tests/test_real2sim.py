@@ -48,18 +48,27 @@ class SceneTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(sample)
 
-    def test_arch_keeps_doorway_open(self):
+    def test_rack_keeps_front_and_rear_uprights_separate(self):
         cube = read_scene(SAMPLE)["part"]
         vertices, triangles = [], []
-        for y, z, width, height in [(-.7, 1.1, .2, 2.2), (.7, 1.1, .2, 2.2), (0, 2.3, 1.6, .2)]:
+        rack = read_scene(SAMPLE.with_name("rack-aisle.json"))["fixtures"]
+        for box in rack:
+            if not box["name"].startswith(("rack/", "beam/")):
+                continue
             triangles.extend(np.array(cube["faces"]) + len(vertices))
-            vertices.extend(np.sign(cube["vertices_m"]) * [.08, width/2, height/2] + [0, y, z])
-        boxes = split_fixture("arch", np.array(vertices), np.array(triangles), 0,
-                              [0, 0, 0], [7.3, -3.5, 0], 0)
-        self.assertEqual(len(boxes), 3)
+            vertices.extend(np.sign(cube["vertices_m"]) * box["size_m"]/2 + box["center_m"])
+        yaw = .43
+        boxes = split_fixture("rack", np.array(vertices) @ rotation(yaw).T, np.array(triangles),
+                              yaw, [0]*3, [0]*3, -np.degrees(yaw))
+        feet = [b for b in boxes if b["center_m"][2] < .99]
+        self.assertEqual(len(feet), 4)
+        np.testing.assert_allclose([b["size_m"][:2] for b in feet], [[.1, .1]] * 4)
+        self.assertEqual({b["center_m"][1] for b in feet}, {-4.65, -5.35})
+        self.assertEqual(len([b for b in boxes if b["center_m"][2] == 1.05]), 2)
         scene = validate({"format": "warehouse-scene-v1", "fixtures": boxes})
-        row = measure("R1", "1-R-2-3", .3, timeout=9, scene=scene)
+        row = measure("R1", "1-R-2-3", .3, timeout=9, scene=scene, avoid=True)
         self.assertEqual(row["result"], "timeout")
+        self.assertEqual(row["transits"][0]["decision"], "direct")
         self.assertLess(row["base_xy_m"][0], 6.6)
 
     def test_noncontact_dust_part_still_reports_interference(self):
