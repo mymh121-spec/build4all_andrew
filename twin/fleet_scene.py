@@ -235,7 +235,8 @@ def packed_poses(units, catalog=CATALOG):
 
 
 def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, cart_station=None,
-                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0, scene=None):
+                cart_destination="A", parked_cart=None, order=None, catalog=CATALOG, cart_no=0, scene=None,
+                forklift_loads=None):
     if cart_destination not in CART_OFFSETS:
         raise ValueError("롤테이너 목적지는 A 또는 B여야 합니다.")
     levels = [h for h in LEVEL_HEIGHTS if h + TAG_ABOVE_DECK + 0.131 <= rack_height]
@@ -442,4 +443,9 @@ def build_fleet(stock, rack_height=2.5, *, swap_units=None, cart_at_dock=False, 
             add_grip(s, name, f"R{i}_tool_face", f"R{i}_{name}_grip")
     if scene is not None:
         attach_scene(s, scene)
+    if forklift_loads is not None:
+        from forklifts import add_yard
+        s.geom("floor").size[:2] = [24, 18]
+        s.material("floor").reflectance = 0.
+        add_yard(s, forklift_loads)
     return s.compile()

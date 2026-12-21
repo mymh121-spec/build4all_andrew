@@ -673,6 +673,7 @@ def run(
     max_load_kg=None,
     show_reach=None,
     pick_robot=None,
+    control_pc=None,
 ):
     if pick_robot not in (None, "R1", "R2"):
         raise ValueError("피킹 로봇은 R1 또는 R2여야 합니다.")
@@ -795,6 +796,9 @@ def run(
         }
         if fixture_contact:
             report["fixture_contact"] = fixture_contact
+        if control_pc is not None:
+            control_pc.finish(reason)
+            report["control_pc"] = control_pc.report()
         if reason != "simulation_error":
             report["motion"] = {c.name: c.motion() for c in carriers}
         if clearance.report:
@@ -822,6 +826,8 @@ def run(
     def contact_failure():
         nonlocal collisions, fixture_contact
         pairs = d.contact.geom
+        if control_pc is not None and control_pc.contact(pairs):
+            return "forklift_contact"
         collisions += int(np.count_nonzero(owners[pairs[:, 0]] * owners[pairs[:, 1]] == 2))
         if collisions:
             return "robot_contact"
@@ -839,6 +845,8 @@ def run(
 
     def brake():
         nonlocal min_distance
+        if control_pc is not None:
+            control_pc.stop()
         for c in carriers:
             d.ctrl[c.wheels[0]] = d.ctrl[c.wheels[1]] = 0
         steady = 0
@@ -863,7 +871,7 @@ def run(
 
     if clearance.report:
         clearance.sample(m, d)
-    if fixture_ids and (failure := contact_failure()):
+    if (fixture_ids or control_pc is not None) and (failure := contact_failure()):
         return result(failure)
     if not cart.secured() or d.eq_active[cart.hitch]:
         return result("cart_brake_unsecured")
@@ -887,6 +895,8 @@ def run(
             return code
 
         while True:
+            if control_pc is not None and not control_pc.poll(viewer):
+                return result("cancelled")
             for c in carriers:
                 if c.phase == "parked" and c.unit:
                     if c.receipt:
@@ -916,8 +926,12 @@ def run(
                 if pick_robot is not None and c.name != pick_robot:
                     continue
                 candidates = pending
+                if control_pc is not None:
+                    candidates = control_pc.pick_for(c.name, candidates)
+                    if not candidates:
+                        continue
                 if dispatch_policy == "nearest":
-                    candidates = sorted(pending, key=lambda u: pickup_distance(c.home, u["sector"]))
+                    candidates = sorted(candidates, key=lambda u: pickup_distance(c.home, u["sector"]))
                 index, unit = next_pick(plan, placements, occupied, candidates, c.rejected_sku,
                                         prefer_pending_order=dispatch_policy == "nearest")
                 if index is None:
@@ -925,6 +939,8 @@ def run(
                 pending.remove(unit)
                 occupied.add(index)
                 slot = plan[index]
+                if control_pc is not None:
+                    control_pc.record(c.name, "pick", unit=unit["id"], sector=unit["sector"], sku=unit["sku"])
                 c.start(unit, index, slot, placements[slot.below][0] if slot.below is not None else None)
             all_parked = all(c.phase == "parked" for c in carriers)
             if pending and not cart.phase and cart.station == "P-01" and all_parked:
@@ -938,7 +954,7 @@ def run(
                 missing, _, _, _, stable = audit()
                 if stable and cart.station == "P-01" and (missing or placements):
                     cart.start("holding" if missing else "outbound", len(placements))
-                elif all_parked:
+                elif all_parked and (control_pc is None or control_pc.done):
                     break
             wall = time.monotonic()
             distance = float(np.linalg.norm(carriers[0].base.xpos[:2] - carriers[1].base.xpos[:2]))
@@ -949,6 +965,8 @@ def run(
                 return result("timeout" if remaining <= 0 else "cancelled")
             steps = min(5, remaining)
             dt = steps * m.opt.timestep
+            if control_pc is not None and (failure := control_pc.command(traffic, dt)):
+                return result(failure)
             doors_moving = cart.phase in ("open_doors", "close_doors", "lock_doors")
             if doors_moving:
                 error = cart.move_doors(dt)
@@ -994,7 +1012,7 @@ def run(
             mujoco.mj_forward(m, d)
             if clearance.report:
                 clearance.sample(m, d)
-            if fixture_ids and (failure := contact_failure()):
+            if (fixture_ids or control_pc is not None) and (failure := contact_failure()):
                 return result(failure)
             if trays:
                 active = {c.g for c in carriers if c.unit and (c.holding() or c.receipt or c.phase == "release")}
@@ -1032,6 +1050,8 @@ def run(
                 on_frame(d, carriers)
             if viewer:
                 legend = ""
+                if control_pc is not None:
+                    control_pc.refresh(viewer)
                 if show_reach:
                     with viewer.lock():
                         viewer.user_scn.ngeom = 0
@@ -1054,6 +1074,7 @@ def run(
                         )
                         + f"\nPlanned load {planned_kg:g} kg"
                         + (f" / {max_load_kg:g} kg" if max_load_kg is not None else "")
+                        + ("\n" + control_pc.panel() if control_pc is not None else "")
                         + (f"\nDashed tool travel (joint limits only)\n{legend}" if legend else "")
                         + (
                             "\nBlocked: " + ", ".join(f"{s} / slot {n}" for s, n in sorted(blocked_slots))

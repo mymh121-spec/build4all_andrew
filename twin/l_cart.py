@@ -6,7 +6,8 @@ import mujoco
 import numpy as np
 
 DOCK = (7.45, 0.73)
-STATIONS = {"empty_bay": 9.55, "P-01": DOCK[0], "holding": 10.60, "outbound": 11.25}
+# Leave room for the 1 m deck and protruding tow eye at every hand-off.
+STATIONS = {"empty_bay": 8.70, "P-01": DOCK[0], "holding": 9.975, "outbound": 11.25}
 CART_EYE_X = 0.66
 ROBOT_PIN_X = -0.35
 PIN_HEIGHT = 0.165

@@ -8,6 +8,8 @@ real2sim-local/
 !docs/media/dense-loading.png
 !docs/media/fleet-reach.png
 !docs/media/staged-pallet.png
+!docs/media/control-pc.png
+!docs/media/control-pc-screen.png
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

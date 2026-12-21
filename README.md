@@ -14,6 +14,22 @@ BUILD 4 ALL 해커톤 프로젝트: **물류센터 모바일 휴머노이드 디
 
 [두 로봇 라벨 판독 실습](docs/dispatch-lab.html)에서 잘못 놓인 물건과 읽을 수 없는 라벨을 비교할 수 있다. [사진 상자 SKU 등록과 여러 카트 분할](docs/FLEET.md#사진으로-만든-상자-출고하기)은 사진 도구, 출고 주문표, SQLite와 연결된다.
 
+## 관제 PC에서 로봇 2대와 지게차 2대 지휘하기
+
+[준비](#준비)를 마친 뒤 아래 명령을 실행한다. 시작 화면에서 `1` 또는 `2`로 먼저 입고할 지게차를 선택하고 `Enter`를 누른다. `V`로 창고 전체, 지게차, 로봇, 관제 모니터를 번갈아 볼 수 있다. `P`는 일시 정지와 재개, `X`는 운행 취소다.
+
+```powershell
+python.exe twin/control_pc.py --viewer --output real2sim-local/pc-01/report.json
+```
+
+다른 터미널에서 `python.exe twin/control_pc.py --pallets`를 실행하면 [팔레트 관제 창](docs/CONTROL_PC.md#pallets)이 열린다. 팔레트별 입고 상태와 이력을 조회하고 검수 결과, 하역 후 남은 수량, 빈 팔레트 회수를 기록한다. 별도 SQLite 장부에 저장하므로 운행이 끝난 뒤에도 확인할 수 있다.
+
+![관제 PC, 선반에서 피킹하는 R1·R2와 입고로의 F1·F2](docs/media/control-pc.png)
+
+PC-01이 R1·R2에 선반과 품목을 지정한다. 두 로봇이 목적지 QR을 확인해 롤테이너에 싣는 동안 F1·F2는 직선 입고로에서 각각 40 kg과 65 kg의 화물을 팔레트째 옮긴다. 이 실습은 새 장면에서 시작하며 기존 SQLite 재고를 변경하지 않는다. [관제 방법과 검증 결과](docs/CONTROL_PC.md) · [관제 명령 예제](examples/control-pc.json)
+
+빈 롤테이너를 접어 회수하고 트럭 상하차까지 진행하려면 `python.exe twin/control_pc.py --dock cycle --viewer`를 실행한다. OUT-A와 OUT-B는 두 칸씩 사용한다. 앞선 운행의 출고품이 남아 있으면 `--dock status`로 확인하고 같은 목적지의 `--dock dispatch`로 먼저 출발시킨다. [도크 명령과 모델 범위](docs/CONTROL_PC.md#dock)
+
 ## 복원한 공간에서 로봇 두 대 비교하기
 
 [실행 환경을 준비](#준비)한 뒤 창고 통로에 임시로 놓인 팔레트를 두 로봇이 어떻게 피하는지 비교한다. [랙, 컨베이어, 주차된 지게차와 운반 카트 예제](docs/REAL2SIM.md#창고-통로-예제)도 있다. AHa-3D 복원 결과와 Dust 부품을 가져올 수 있으며 AA-Robotics의 부분 점수 방식을 응용해 상자를 어디까지 옮겼는지 기록한다.

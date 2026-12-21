@@ -1,0 +1,10 @@
+{
+  "destination": "A",
+  "picks": {
+    "R1": {"sector": "1-R-2-1", "sku": "PARTS"},
+    "R2": {"sector": "3-R-2-1", "sku": "SUPPLIES"}
+  },
+  "forklift_loads_kg": {"F1": 40, "F2": 65},
+  "pallet_units": {"F1": 8, "F2": 13},
+  "first": "F1"
+}
