@@ -496,15 +496,21 @@ class Carrier:
                     if isinstance(command, str):
                         return command
                     drive, turn, ready = command
-                if phase in ("approach_cart", "face_cart", "realign_pallet"):
+                if phase in ("approach_cart", "face_cart", "realign_pallet", "return_cross"):
                     elapsed = self.d.time - self.phase_started_at
                     if elapsed > 30:
-                        return "cart_alignment_failed"
-                    if elapsed > 7 and not ready and not self.recovering:
+                        return "return_alignment_failed" if phase == "return_cross" else "cart_alignment_failed"
+                    # After rejecting a carton, a robot may arrive abeam of the
+                    # waypoint. Straight steering then has zero forward command.
+                    recover = elapsed > 7
+                    if phase == "return_cross":
+                        dx, dy = point - self.base.xpos[:2]
+                        recover = elapsed > 5 and abs(dy) < .002 and abs(dx) >= .055
+                    if recover and not ready and not self.recovering:
                         self.recovering = True
                         self.realignments += 1
                     if self.recovering:
-                        drive, turn, ready = self.recover_alignment(point, axis)
+                        drive, turn, ready = self.recover_alignment(point, axis, corner=phase == "return_cross")
                 if phase == "dock_pallet":
                     ready = ready and abs(point[1] - at[1]) < 0.006
                     if self.d.time - self.phase_started_at > 20:

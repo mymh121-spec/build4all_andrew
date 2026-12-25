@@ -13,9 +13,11 @@ sys.path.insert(0, str(ROOT / "twin"))
 from build_scene import LIFT_TRAVEL
 from fleet import Carrier, Traffic, run
 from fleet_battery import Battery, RESUME_PERCENT
+from fleet_cargo import cage_plan
 from fleet_scene import (
     CAM_X,
     CHARGERS,
+    CROSS,
     ITEM_CODES,
     ITEM_MARKERS,
     LEVEL_HEIGHTS,
@@ -647,6 +649,26 @@ class FleetTest(unittest.TestCase):
                     x = 16 + i * 160
                     frame[64:176, x : x + 112] = cv2.aruco.generateImageMarker(dictionary, marker, 112)
                 self.assertIsNone(reader.read(cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)))
+
+    def test_return_cross_recovers_sideways_offset_once_and_bounds_stall(self):
+        m = self.model
+        d = mujoco.MjData(m)
+        robot = Carrier(m, d, 0, Traffic(), lambda _: None, [])
+        base = d.joint("R1_base_free")
+        base.qpos[:2] = (CROSS + .06, robot.home[1])
+        base.qpos[3:] = np.array([1, 0, 0, 1]) / np.sqrt(2)
+        d.joint("R1_mast").qpos[:] = LIFT_TRAVEL
+        mujoco.mj_forward(m, d)
+        robot.start(self.stock[0], 0, cage_plan({"PARTS": 1}, 1)[0], None)
+        robot.change("return_cross")
+        # Hold the simulated body still to check the steering and the deadline.
+        for t, attempts in ((4, 0), (6, 1), (7, 1)):
+            d.time = t
+            self.assertIsNone(robot.command(.01, None))
+            self.assertEqual(robot.realignments, attempts)
+        self.assertNotEqual(d.ctrl[robot.wheels[0][0]], d.ctrl[robot.wheels[1][0]])
+        d.time = 31
+        self.assertEqual(robot.command(.01, None), "return_alignment_failed")
 
     def test_carton_read_is_required_at_the_ordered_slot(self):
         for swap, observed, reason in ((True, "SUPPLIES", "needs_review"), (False, None, "needs_review")):

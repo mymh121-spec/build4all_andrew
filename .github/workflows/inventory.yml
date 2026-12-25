@@ -12,3 +12,11 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p test_fleet.py -k LedgerTest -v
+      - uses: actions/checkout@v4
+        with:
+          repository: google-deepmind/mujoco_menagerie
+          ref: 526cc497b73413ecd990200b926be9357c6e6b26
+          path: third_party/mujoco_menagerie
+          sparse-checkout: unitree_g1
+          persist-credentials: false
+      - run: python -m unittest discover -s tests -p test_fleet.py -k return_cross -v
