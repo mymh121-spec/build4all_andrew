@@ -4,12 +4,14 @@ import argparse
 import json
 import sqlite3
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import partial
 from html import escape
 from pathlib import Path
+from uuid import uuid4
 
 from fleet_cargo import PRODUCTS as CATALOG
 from fleet_cargo import (
@@ -100,7 +102,7 @@ def connect(path, *, create=False):
     db.execute("PRAGMA foreign_keys=ON")
     try:
         if (
-            db.execute("PRAGMA user_version").fetchone()[0] < 13
+            db.execute("PRAGMA user_version").fetchone()[0] < 14
             and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'").fetchone()
         ):
             with db:
@@ -175,7 +177,10 @@ def upgrade_item_history(db):
         id INTEGER PRIMARY KEY, at_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         day TEXT NOT NULL, route TEXT NOT NULL, cart_no INTEGER NOT NULL,
         manifest TEXT NOT NULL, report TEXT NOT NULL)""")
-    db.execute("PRAGMA user_version=13")
+    db.execute("""CREATE TABLE IF NOT EXISTS dispatch_lease(
+        dock INTEGER PRIMARY KEY CHECK(dock=1), token TEXT NOT NULL, unit_ids TEXT NOT NULL,
+        expires INTEGER NOT NULL)""")
+    db.execute("PRAGMA user_version=14")
 
 
 def product_catalog(db):
@@ -241,6 +246,8 @@ def put(db, sector, sku, n):
 
 
 def move(db, source, destination, sku, n):
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     source, destination = canonical(source), canonical(destination)
     if source == destination:
         raise ValueError("같은 섹터입니다.")
@@ -248,6 +255,8 @@ def move(db, source, destination, sku, n):
     units = db.execute(
         """SELECT id,slot FROM units u WHERE sector=? AND sku=? AND NOT EXISTS(
              SELECT 1 FROM slot_issues i WHERE i.sector=u.sector AND i.slot=u.slot AND i.resolved_at IS NULL)
+             AND u.id NOT IN (SELECT j.value FROM dispatch_lease l, json_each(l.unit_ids) j
+                              WHERE l.expires > CAST(strftime('%s','now') AS INTEGER))
              ORDER BY slot LIMIT ?""",
         (source, sku, n),
     ).fetchall()
@@ -429,9 +438,56 @@ def dock_order(db, except_day=None, destination="A", cart_no=0):
     ).fetchone()
 
 
+@contextmanager
+def _dispatch_reservation(db):
+    """P-01 and the two robots are shared. Hold only the planned boxes during playback."""
+    token = uuid4().hex
+    acquired = False
+
+    def run(simulate, stock, staged, tasks, key, previous):
+        nonlocal acquired
+        now = int(datetime.now(timezone.utc).timestamp())
+        db.execute("DELETE FROM dispatch_lease WHERE expires<=?", (now,))
+        if db.execute("SELECT 1 FROM dispatch_lease").fetchone():
+            raise ValueError("P-01 출고 작업이 진행 중입니다. 완료 후 다시 시도하세요.")
+        db.execute("INSERT INTO dispatch_lease VALUES(1,?,?,?)",
+                   (token, json.dumps([u["id"] for u in tasks]), now + 3600))
+        batteries = battery_levels(db)
+        db.commit()
+        acquired = True
+        report, receipts = simulate(*deepcopy((stock + staged, tasks)))
+        db.execute("BEGIN IMMEDIATE")
+        owned = db.execute("DELETE FROM dispatch_lease WHERE token=? AND expires>?",
+                           (token, int(datetime.now(timezone.utc).timestamp())))
+        if not owned.rowcount:
+            raise ValueError("출고 예약이 만료되었습니다. 재고를 확인한 뒤 다시 시도하세요.")
+        current = db.execute("SELECT manifest,result FROM dispatches WHERE day=? AND route=? AND cart_no=?",
+                             key).fetchone()
+        if (current != previous or staged != pallet_units(db, *key) or batteries != battery_levels(db)
+                or dock_order(db, *key)):
+            raise ValueError("시뮬레이션 중 주문, 카트 또는 배터리 상태가 바뀌었습니다.")
+        # Recheck substitutes and scanned positions too. Unrelated stock may have moved.
+        touched = {u["id"] for u in tasks} | {r["unit"] for r in receipts}
+        issues = {(i["sector"], i["slot"]) for i in report.get("misplacements", [])}
+        latest = {u["id"]: u for u in snapshot(db)}
+        for unit in stock:
+            if unit["id"] in touched or (unit["sector"], unit["slot"]) in issues:
+                if latest.get(unit["id"]) != unit:
+                    raise ValueError("시뮬레이션 중 대상 재고가 바뀌었습니다. 다시 시도하세요.")
+        return report, receipts
+
+    try:
+        yield run
+    finally:
+        # If validation or commit rolled back, the persisted lease still exists.
+        if acquired and db.execute("SELECT 1 FROM dispatch_lease WHERE token=?", (token,)).fetchone():
+            with db:
+                db.execute("DELETE FROM dispatch_lease WHERE token=?", (token,))
+
+
 def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart_no=0):
     """검증한 팔레트와 오배치 칸을 기록하고, 재실행 시 같은 팔레트의 미충족 수량만 배정한다."""
-    with db:
+    with _dispatch_reservation(db) as reserved_simulation, db:
         if destination not in ("A", "B"):
             raise ValueError("주문 목적지는 A 또는 B여야 합니다.")
         db.execute("BEGIN IMMEDIATE")
@@ -463,7 +519,8 @@ def dispatch(db, day, order, simulate, *, park_only=False, destination="A", cart
         if park_only and not legacy_docked:
             return last if previous else {"result": "already_parked"}
         if tasks or legacy_docked:
-            report, receipts = simulate(stock + staged, tasks)
+            report, receipts = reserved_simulation(simulate, stock, staged, tasks,
+                                                   (day, destination, cart_no), previous)
         elif previous and last["result"] != "queued":
             return last
         else:

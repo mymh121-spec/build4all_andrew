@@ -62,6 +62,72 @@ class BatteryTest(unittest.TestCase):
 
 
 class LedgerTest(unittest.TestCase):
+    def test_upgrade_preserves_stock_and_reclaims_only_expired_reservations(self):
+        before = snapshot(self.db)
+        with self.db:
+            self.db.execute("DROP TABLE dispatch_lease")
+            self.db.execute("PRAGMA user_version=13")
+        other = connect(self.path)
+        self.addCleanup(other.close)
+        self.assertEqual(snapshot(other), before)
+        with other:
+            other.execute("INSERT INTO dispatch_lease VALUES(1,'abandoned','[1]',0)")
+
+        def superseded(stock, tasks):
+            with other:
+                other.execute("UPDATE dispatch_lease SET token='successor'")
+            return {"result": "timeout"}, []
+
+        with self.assertRaisesRegex(ValueError, "만료"):
+            dispatch(self.db, "2027-03-03", {"PARTS": 1}, superseded)
+        self.assertEqual(other.execute("SELECT token FROM dispatch_lease").fetchone()[0], "successor")
+        self.assertEqual(snapshot(other), before)
+
+    def test_dispatch_releases_writer_and_protects_picks(self):
+        other = connect(self.path)
+        self.addCleanup(other.close)
+        other.execute("PRAGMA busy_timeout=50")
+
+        def simulated(stock, tasks):
+            self.assertFalse(self.db.in_transaction)
+            with other:
+                put(other, "1-R-1-1", "SUPPLIES", 1)
+                move(other, "1-R-2-2", "3-L-2-1", "SUPPLIES", 1)
+            with self.assertRaises(ValueError), other:
+                move(other, "1-R-1-1", "3-L-2-1", "PARTS", 2)
+            with self.assertRaisesRegex(ValueError, "진행 중"):
+                dispatch(other, "2027-03-04", {"PARTS": 1}, None)
+            u = tasks[0]
+            return {"result": "passed"}, [dict(unit=u["id"], tag=u["sector"], scanned_sku=u["sku"],
+                                                scanned_cart="A", robot="R1", pallet_slot=1)]
+
+        dispatch(self.db, "2027-03-03", {"PARTS": 1}, simulated)
+        self.assertEqual(len(snapshot(other)), 6)
+        self.assertEqual(other.execute("SELECT count(*) FROM dispatch_lease").fetchone()[0], 0)
+
+    def test_exception_expiry_and_stale_results_release_reservations(self):
+        other = connect(self.path)
+        self.addCleanup(other.close)
+
+        def interrupted(stock, tasks):
+            raise RuntimeError("cancelled")
+
+        def expired(stock, tasks):
+            with other:
+                other.execute("UPDATE dispatch_lease SET expires=0")
+            return {"result": "timeout"}, []
+
+        def stale(stock, tasks):
+            with other:
+                other.execute("UPDATE units SET slot=3 WHERE id=?", (tasks[0]["id"],))
+            return {"result": "timeout"}, []
+
+        for callback, error in [(interrupted, RuntimeError), (expired, ValueError), (stale, ValueError)]:
+            with self.assertRaises(error):
+                dispatch(self.db, "2027-03-03", {"PARTS": 1}, callback)
+            self.assertIsNone(other.execute("SELECT 1 FROM dispatch_lease").fetchone())
+            self.assertEqual(len(snapshot(other)), 6)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -346,7 +412,7 @@ class LedgerTest(unittest.TestCase):
         old.close()
         upgraded = connect(path)
         self.addCleanup(upgraded.close)
-        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 13)
+        self.assertEqual(upgraded.execute("PRAGMA user_version").fetchone()[0], 14)
         self.assertEqual(
             tuple(upgraded.execute("SELECT scanned,scanned_sku FROM movements").fetchone()), ("1-R-2-2", None)
         )
