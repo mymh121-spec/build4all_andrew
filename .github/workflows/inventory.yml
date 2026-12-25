@@ -19,4 +19,4 @@ jobs:
           path: third_party/mujoco_menagerie
           sparse-checkout: unitree_g1
           persist-credentials: false
-      - run: python -m unittest discover -s tests -p test_fleet.py -k return_cross -v
+      - run: python -m unittest discover -s tests -p test_fleet.py -k return_cross -k both_low_wait -v

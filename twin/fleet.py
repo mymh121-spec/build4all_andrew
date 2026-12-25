@@ -3,6 +3,7 @@
 import math
 import time
 from collections import Counter
+from contextlib import ExitStack
 from datetime import datetime, timezone
 
 import mujoco
@@ -883,9 +884,14 @@ def run(
         return result("cart_brake_unsecured")
     if not cart.locked():
         return result("cart_door_unlocked")
-    with mujoco.Renderer(m, height=240, width=320) as camera:
+    with ExitStack() as resources:
+        camera = None
 
         def scan(robot, *, item=False, cart=False, wide=False):
+            nonlocal camera
+            # Charging or aborting before a scan needs no OpenGL context.
+            if camera is None:
+                camera = resources.enter_context(mujoco.Renderer(m, height=240, width=320))
             suffix, detector, callback = ("_reader", reader, on_scan)
             if item:
                 suffix, detector, callback = ("_item_reader", item_reader, on_item_scan)

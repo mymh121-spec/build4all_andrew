@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import mujoco
@@ -520,8 +521,9 @@ class FleetTest(unittest.TestCase):
 
     def test_both_low_wait_for_chargers_before_cart_is_fetched(self):
         events = []
-        report, receipts = run(self.model, mujoco.MjData(self.model), self.stock[:1], 8,
-                               on_log=events.append, battery_percent=(25, 22))
+        with patch.object(mujoco, "Renderer", side_effect=AssertionError("charging should not open a camera")):
+            report, receipts = run(self.model, mujoco.MjData(self.model), self.stock[:1], 8,
+                                   on_log=events.append, battery_percent=(25, 22))
         self.assertEqual(report["result"], "timeout")
         self.assertEqual(report["states"], {"R1": "charging", "R2": "charging"})
         self.assertEqual(report["cart"]["station"], "empty_bay")
